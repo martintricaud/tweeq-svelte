@@ -5,11 +5,16 @@
 		DEFAULT_GRAY_COLOR,
 		defaultBackgroundColor,
 		seedsOfSettings,
+		InputNumber,
 		Theme,
 		themeVariables,
 	} from '../src/lib'
 
 	let accentColor = $state(DEFAULT_ACCENT_COLOR)
+
+	let ranged = $state(50)
+	let open = $state(0)
+	let stepped = $state(5)
 	let grayColor = $state(DEFAULT_GRAY_COLOR)
 
 	// The color variables are the same in both modes; only their values differ.
@@ -41,6 +46,27 @@
 			<code>{grayColor}</code>
 		</label>
 	</section>
+
+	<Theme {accentColor} {grayColor}>
+		<section class="numbers">
+			<h2>InputNumber</h2>
+			<div class="row" data-demo="ranged">
+				<code>min=0 max=100</code>
+				<InputNumber bind:value={ranged} min={0} max={100} />
+				<output>{ranged}</output>
+			</div>
+			<div class="row" data-demo="open">
+				<code>no bounds</code>
+				<InputNumber bind:value={open} />
+				<output>{open}</output>
+			</div>
+			<div class="row" data-demo="stepped">
+				<code>min=0 max=10 step=0.5 snap=2</code>
+				<InputNumber bind:value={stepped} min={0} max={10} step={0.5} snap={2} />
+				<output>{stepped}</output>
+			</div>
+		</section>
+	</Theme>
 
 	<div class="modes">
 		{#each ['light', 'dark'] as const as colorMode (colorMode)}
@@ -88,6 +114,28 @@
 		display: flex;
 		gap: 6px;
 		align-items: center;
+	}
+
+	.numbers {
+		margin-block-end: 16px;
+		padding: var(--tq-pane-padding);
+		background: var(--tq-color-background);
+		color: var(--tq-color-text);
+		font-family: var(--tq-font-ui);
+	}
+
+	.numbers h2 {
+		margin: 0 0 var(--tq-gap-control);
+		font-size: 14px;
+	}
+
+	.row {
+		display: grid;
+		grid-template-columns: 220px 200px 80px;
+		gap: var(--tq-gap-control);
+		align-items: center;
+		margin-block-end: var(--tq-gap-control);
+		font-size: 12px;
 	}
 
 	.modes {

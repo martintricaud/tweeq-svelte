@@ -39,7 +39,41 @@ The wrapper also carries `data-color-mode`, set to the color mode, for the CSS r
 
 ## Components
 
-This version contains `Theme` only. The widgets will be added one at a time.
+This version contains `Theme` and `InputNumber`. The other widgets will be added one at a time.
+
+### InputNumber
+
+`InputNumber` is a number field with a bar when both `min` and `max` are given. Its value is bound with `bind:value`.
+
+```svelte
+<script lang="ts">
+	import {InputNumber, Theme} from 'tweeq-svelte'
+
+	let opacity = $state(50)
+</script>
+
+<Theme>
+	<InputNumber bind:value={opacity} min={0} max={100} />
+</Theme>
+```
+
+It takes the props `min`, `max`, `step`, `snap` (10 by default), `bar`, `clampMin`, `clampMax`, `precision`, `prefix`, `suffix`, `display`, `disabled` and `invalid`, with the meanings they have in Tweeq.
+
+The field handles no input itself. Three olduvai instruments act on it through the package's host, and stay in hand for every `InputNumber`:
+
+- Scrub changes the value while the pointer drags it. Horizontal movement moves the value, so that the width of the bar covers the range. Vertical movement changes the speed: down slows it, up speeds it up. Alt divides the speed by 10, Shift multiplies it by `snap`, and Q rounds the value to a multiple of `snap`. Escape during a drag puts the value back where it was before the press.
+- Jump sets the value under the press, when the bar is shown and the text is not being edited.
+- Step adds one step for the up arrow and removes one for the down arrow while the text has the focus. Shift multiplies the step by `snap`.
+
+A press during which Scrub changes nothing counts as a click: the value stays as it was and the text gets the focus. Enter sets the value from the typed text.
+
+The field differs from Tweeq's in these ways:
+
+- What is typed must be a number; Tweeq also evaluates a JavaScript expression of `x`.
+- The right-click menu, the icons, the presets and the multi-selection are not part of this version.
+- Alt and Shift also scale the vertical movement that changes the speed, because olduvai's gain input scales both axes.
+- A press with only vertical movement counts as a click, where Tweeq counts any movement past 3 pixels as a drag.
+- Q rounds the value only during a drag, and only once the pointer moves after Q is pressed.
 
 ## License
 
