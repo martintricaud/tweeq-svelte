@@ -1,0 +1,57 @@
+{
+  "name": "tweeq-svelte",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A Svelte 5 port of Tweeq, parameter-tuning widgets for creative tools, with its interaction layer on olduvai",
+  "license": "MIT",
+  "author": "Martin Tricaud",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/martintricaud/tweeq-svelte.git"
+  },
+  "homepage": "https://github.com/martintricaud/tweeq-svelte#readme",
+  "type": "module",
+  "packageManager": "pnpm@11.1.1",
+  "files": [
+    "dist",
+    "!dist/**/*.test.*"
+  ],
+  "svelte": "./dist/src/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "svelte": "./dist/src/index.js",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "build": "svelte-package && publint",
+    "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.node.json",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "svelte": "^5.56.0"
+  },
+  "dependencies": {
+    "@radix-ui/colors": "^3.0.0",
+    "bezier-easing": "^2.1.0",
+    "colorjs.io": "^0.5.0",
+    "linearly": "^0.39.0",
+    "olduvai": "link:../olduvai"
+  },
+  "devDependencies": {
+    "@sveltejs/package": "^4.0.1",
+    "@sveltejs/vite-plugin-svelte": "^7.2.0",
+    "publint": "^0.3.0",
+    "svelte": "^5.56.0",
+    "svelte-check": "^4.7.0",
+    "typescript": "~6.0.2",
+    "vite": "^8.2.0",
+    "vitest": "^4.1.0"
+  }
+}
