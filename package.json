@@ -30,7 +30,8 @@
   ],
   "scripts": {
     "dev": "vite",
-    "build": "svelte-package && publint",
+    "build": "svelte-package",
+    "lint:package": "publint",
     "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.node.json",
     "test": "vitest run"
   },
