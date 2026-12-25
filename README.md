@@ -39,7 +39,7 @@ The wrapper also carries `data-color-mode`, set to the color mode, for the CSS r
 
 ## Components
 
-This version contains `Theme`, `InputNumber` and `SelectionMarks`. The other widgets will be added one at a time.
+This version contains `Theme`, `InputNumber`, `InputAngle` and `SelectionMarks`. The other widgets will be added one at a time.
 
 ### InputNumber
 
@@ -57,7 +57,7 @@ This version contains `Theme`, `InputNumber` and `SelectionMarks`. The other wid
 </Theme>
 ```
 
-It takes the props `min`, `max`, `step`, `snap` (10 by default), `bar`, `clampMin`, `clampMax`, `precision`, `prefix`, `suffix`, `display`, `disabled` and `invalid`, with the meanings they have in Tweeq.
+It takes the props `min`, `max`, `step`, `snap` (10 by default), `bar`, `clampMin`, `clampMax`, `precision`, `prefix`, `suffix`, `display`, `disabled` and `invalid`, with the meanings they have in Tweeq. Two props are not in Tweeq: `domain` gives the set the value belongs to, as an olduvai `Domain`, in place of the one `min`, `max`, the clamps and `step` give, and the field then shows no bar; `id` names the field's number element, for a widget that shows the same value in a second place, as `InputAngle` does.
 
 The field handles no input itself. Three olduvai instruments act on it through the package's host, and stay in hand for every `InputNumber`:
 
@@ -74,6 +74,44 @@ The field differs from Tweeq's in these ways:
 - Alt and Shift also scale the vertical movement that changes the speed, because olduvai's gain input scales both axes.
 - A press with only vertical movement counts as a click, where Tweeq counts any movement past 3 pixels as a drag.
 - Q rounds the value only during a drag, and only once the pointer moves after Q is pressed.
+
+### InputAngle
+
+`InputAngle` is an angle in degrees: a dial beside a number field. Its value is bound with `bind:value`.
+
+```svelte
+<script lang="ts">
+	import {InputAngle, Theme} from 'tweeq-svelte'
+
+	let rotation = $state(0)
+	let hue = $state(200)
+</script>
+
+<Theme>
+	<InputAngle bind:value={rotation} />
+	<InputAngle bind:value={hue} wrap />
+</Theme>
+```
+
+It takes the props `wrap`, `snap`, `angleOffset` (-90 by default, which puts 0 at the top of the dial), `precision`, `disabled` and `invalid`. Without `wrap`, the angle keeps its count of turns: a drag past 360 shows 370. With `wrap`, the angle stays from 0 up to 360 excluded, and a drag past 360 continues from 0. `snap` is the multiple the dial snaps to, 45 when absent, and the field's `snap`, 10 when absent.
+
+The dial and the field show one number element. Two instruments act on it:
+
+- Scrub, the instrument of `InputNumber`, unchanged. It acts on a press on the field, and on a press on the dial outside its absolute area (Tweeq's relative mode). The angle's domain makes 200 pixels of horizontal drag one turn. During a drag that starts on the dial, the dial's overlay draws the turn made since the press: a circle per whole turn, then an arc that ends in an arrow.
+- The absolute instrument, which holds the angle from a press on the dial's absolute area, the half of the dial on the side of its tip (Tweeq's absolute mode). The press points the angle at the pointer, the short way, and the angle then follows the pointer's turns around the centre of the dial, so a pointer that goes once around adds a turn. Q or Shift, or the pointer within the ring of meters, snaps the angle to a multiple of `snap`. The overlay draws a line from the centre to the pointer at the angle.
+
+Escape during either drag puts the angle back where it was before the press. Selected angles move together under both instruments, as selected numbers do.
+
+The angle differs from Tweeq's in these ways:
+
+- A drag on the dial outside its absolute area changes the angle by the horizontal movement, as a drag on the field does. Tweeq changes it by the pointer's turn around the centre of the dial.
+- One pixel of drag on the field adds 1.8 degrees. Tweeq's field adds 1 degree per pixel.
+- In a drag on the dial outside its absolute area, Shift multiplies the speed by the field's `snap` and Q snaps to the field's `snap`, as on any field. Tweeq snaps to the dial's `snap` with either key, or when the pointer is within the ring of meters.
+- The angle the absolute instrument sets is rounded to 2 decimals.
+- A press on the dial without travel gives the text of the field the focus, as a press on the field does. Tweeq gives the focus to the dial.
+- The keys A and R, which force the absolute and the relative mode in Tweeq, and the right-click menu that brings the angle within one turn, are not part of this version.
+- The pointer stays visible during a drag in the absolute area.
+- `InputRotary`, the dial alone, is not exported: the dial shows the number element that the field registers.
 
 ### Multi-select
 
@@ -100,7 +138,7 @@ A drag on a selected field moves every selected field by the same amount, and Es
 
 The multi-select differs from Tweeq's in these ways:
 
-- Only `InputNumber` takes part; Tweeq also selects its other inputs.
+- Only `InputNumber` and `InputAngle` take part; Tweeq also selects its other inputs.
 - Escape during a drag aborts the drag and keeps the selection.
 - A press on a selected field that shows a bar moves every selected field by the change it makes to the pressed one; Tweeq sets every selected field to the pressed value.
 - Shift+click and Cmd+click do not give the text the focus.

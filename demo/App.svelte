@@ -5,6 +5,7 @@
 		DEFAULT_GRAY_COLOR,
 		defaultBackgroundColor,
 		seedsOfSettings,
+		InputAngle,
 		InputNumber,
 		SelectionMarks,
 		Theme,
@@ -17,6 +18,8 @@
 	let open = $state(0)
 	let stepped = $state(5)
 	let vector = $state([0, 10, 20, 30])
+	let wrapped = $state(30)
+	let turned = $state(10)
 	let grayColor = $state(DEFAULT_GRAY_COLOR)
 
 	// The color variables are the same in both modes; only their values differ.
@@ -76,6 +79,22 @@
 				</div>
 				<output>{vector.join(', ')}</output>
 			</div>
+			<h2>InputAngle</h2>
+			<div class="row" data-demo="angle-wrap">
+				<code>wrap</code>
+				<InputAngle bind:value={wrapped} wrap />
+				<output>{wrapped}</output>
+			</div>
+			<div class="row" data-demo="angle-turns">
+				<code>keeps its turns</code>
+				<InputAngle bind:value={turned} />
+				<output>{turned}</output>
+			</div>
+			<p class="hint">
+				A drag on the field or on the left half of the dial turns the angle by the horizontal movement; a press
+				on the half of the dial on the side of its tip points the angle at the pointer. Q or Shift, or the
+				pointer in the ring of meters, snaps the angle to a multiple of 45 while it points.
+			</p>
 			<p class="hint">
 				Shift+press selects the fields from the one selected last; Cmd or Ctrl+press adds or removes one. A
 				drag on a selected field moves every selected field. A press on the background, Escape or Tab clears the
@@ -144,6 +163,10 @@
 	.numbers h2 {
 		margin: 0 0 var(--tq-gap-control);
 		font-size: 14px;
+	}
+
+	.numbers .row + h2 {
+		margin-block-start: var(--tq-gap-section);
 	}
 
 	.row {

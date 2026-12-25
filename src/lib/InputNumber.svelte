@@ -6,9 +6,10 @@
 	 * the pointer only once the field has the focus.
 	 */
 	import {displacementGain} from 'olduvai'
+	import type {Domain} from 'olduvai'
 	import {flushSync} from 'svelte'
 
-	import {NUMBER_CONTAINER, numberTarget, registerNumber, scrubbing} from './host'
+	import {dialPress, NUMBER_CONTAINER, numberTarget, registerNumber, scrubbing} from './host'
 	import InputNumberScales from './InputNumberScales.svelte'
 	import InputTextBase from './InputTextBase.svelte'
 	import {displayedRange, fieldPrecision, printNumber} from './number/display'
@@ -20,6 +21,13 @@
 
 	interface Props {
 		value: number
+		/** The name of the field's number element; a widget that shows the same value elsewhere gives it. */
+		id?: string
+		/**
+		 * The set the value belongs to, in the terms the field shows, in place of the one `min`, `max`,
+		 * `clampMin`, `clampMax` and `step` give. Its chart is the drag's; the field shows no bar.
+		 */
+		domain?: Domain
 		/** How it is shown, if not as what it is. `min`, `max` and `step` stay in terms of the value. */
 		display?: NumberDisplay
 		min?: number
@@ -41,6 +49,8 @@
 
 	let {
 		value = $bindable(),
+		id: givenId,
+		domain: givenDomain,
 		display,
 		min,
 		max,
@@ -56,7 +66,8 @@
 		invalid = false,
 	}: Props = $props()
 
-	const id = $props.id()
+	const ownId = $props.id()
+	const id = $derived(givenId ?? ownId)
 
 	let root: HTMLDivElement | undefined = $state()
 	let textBox: InputTextBase | undefined = $state()
@@ -70,7 +81,7 @@
 	const shown = $derived(display === undefined ? value : display.to(value))
 	const fromShown = (v: number): number => (display === undefined ? v : display.from(v))
 
-	const barVisible = $derived(showsBar(range, bar, width))
+	const barVisible = $derived(givenDomain === undefined && showsBar(range, bar, width))
 	const tweaking = $derived($scrubbing.held?.to === numberTarget(id))
 	const gain = $derived(tweaking ? displacementGain(scrub, $scrubbing) : null)
 
@@ -91,7 +102,8 @@
 		wasTweaking = tweaking
 	})
 
-	const domain = () => {
+	const domain = (): Domain => {
+		if (givenDomain !== undefined) return givenDomain
 		const rect = root?.getBoundingClientRect()
 		return numberDomain(numberRange, barVisible && rect ? {left: rect.left, width: rect.width} : null)
 	}
@@ -151,7 +163,8 @@
 	const showTweakScale = $derived(!(range.step !== undefined && clampMin && clampMax && bounded))
 
 	const overlayCenter = $derived.by((): readonly [number, number] | null => {
-		if (!tweaking || root === undefined) return null
+		// A drag that starts on a dial shows the dial's overlay instead.
+		if (!tweaking || root === undefined || $dialPress?.id === id) return null
 		const rect = root.getBoundingClientRect()
 		return [(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2]
 	})

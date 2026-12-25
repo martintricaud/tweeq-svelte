@@ -1,10 +1,14 @@
 export * from './theme'
 export {
+	absoluteState,
+	DIAL_CONTAINER,
+	dialPress,
 	host,
 	KEYS,
 	machine,
 	NUMBER_CONTAINER,
 	numberTarget,
+	registerDial,
 	registerNumber,
 	router,
 	scrubbing,
@@ -13,13 +17,16 @@ export {
 	selectedNumbers,
 	selectionMarks,
 } from './host'
-export type {NumberElement} from './host'
+export type {DialElement, DialPress, NumberElement} from './host'
 export {default as Theme} from './Theme.svelte'
 export {default as InputNumber} from './InputNumber.svelte'
+export {default as InputAngle} from './InputAngle.svelte'
 export {default as InputNumberScales} from './InputNumberScales.svelte'
 export {default as InputTextBase} from './InputTextBase.svelte'
 export {default as TweakOverlay} from './TweakOverlay.svelte'
 export {default as SelectionMarks} from './SelectionMarks.svelte'
+export * from './angle/absolute'
+export * from './angle/dial'
 export * from './number/display'
 export * from './number/domain'
 export * from './number/inwardOffset'

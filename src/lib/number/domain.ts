@@ -2,6 +2,7 @@
  * The olduvai domain of an InputNumber: the set its value belongs to, from Tweeq's props, and the chart
  * a drag moves through. The chart is in client pixels, so that a pressed position converts to a value.
  */
+import {cyclicReals, DOMAIN_TRACK, turns} from 'olduvai'
 import type {Chart, Domain} from 'olduvai'
 
 import {settled} from './display'
@@ -77,3 +78,11 @@ export function numberDomain(range: NumberRange, bar: BarPlace | null): Domain {
 /** `value` rounded to the nearest multiple of `snap`; a `snap` that is not positive leaves it alone. */
 export const snapTo = (value: number, snap: number): number =>
 	snap > 0 ? settled(Math.round(value / snap) * snap) : value
+
+/**
+ * The domain of an angle in degrees. With `wraps`, the angle stays within one turn, from 0 up to 360
+ * excluded, and a drag past 360 continues from 0; without it, the angle keeps its count of turns.
+ * `track` pixels of drag make one turn.
+ */
+export const angleDomain = (wraps: boolean, track = DOMAIN_TRACK): Domain =>
+	wraps ? cyclicReals(360, track) : turns(360, track)

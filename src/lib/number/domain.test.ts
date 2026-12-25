@@ -1,7 +1,9 @@
 import {member} from 'olduvai'
+import type {DisplacementInput, Endo} from 'olduvai'
 import {describe, expect, it} from 'vitest'
 
-import {numberDomain, PX_PER_STEP, showsBar, snapTo, validBounds} from './domain'
+import {angleDomain, numberDomain, PX_PER_STEP, showsBar, snapTo, validBounds} from './domain'
+import {scrub} from './scrub'
 
 describe('showsBar', () => {
 	it('shows a bar when both bounds are given and the field has a width', () => {
@@ -62,5 +64,55 @@ describe('snapTo', () => {
 		expect(snapTo(47, 10)).toBe(50)
 		expect(snapTo(0.37, 0.1)).toBe(0.4)
 		expect(snapTo(47, 0)).toBe(47)
+	})
+})
+
+describe('angleDomain', () => {
+	it('brings a wrapping angle back within one turn', () => {
+		const domain = angleDomain(true)
+		expect(domain.into(370)).toBe(10)
+		expect(domain.into(-90)).toBe(270)
+		expect(domain.into(360)).toBe(0)
+	})
+
+	it('keeps the count of turns of an angle that does not wrap', () => {
+		expect(angleDomain(false).into(370)).toBe(370)
+		expect(angleDomain(false).into(-720)).toBe(-720)
+	})
+
+	it('makes one turn over the track, 200 pixels by default', () => {
+		for (const wraps of [true, false]) {
+			const {chart} = angleDomain(wraps)
+			expect(chart.fromPixel(chart.toPixel(10) + 200)).toBeCloseTo(370)
+			expect(chart.bounds).toEqual([-Infinity, Infinity])
+		}
+		const {chart} = angleDomain(false, 100)
+		expect(chart.fromPixel(chart.toPixel(0) + 100)).toBeCloseTo(360)
+	})
+})
+
+describe('Scrub on an angle', () => {
+	/** The value a target with `domain` reaches from `value` after a horizontal drag of `pixels`, in steps of 10. */
+	const dragged = (wraps: boolean, value: number, pixels: number): number => {
+		const domain = angleDomain(wraps)
+		const press: DisplacementInput = {kind: 'press', target: {chart: domain.chart, value}}
+		const moves = Array.from({length: pixels / 10}, (_, i): DisplacementInput => ({kind: 'move', p: {x: (i + 1) * 10, y: 0}}))
+		let attrs = scrub.instrument.attrs
+		let current = value
+		for (const input of [{kind: 'move', p: {x: 0, y: 0}} as const, press, ...moves]) {
+			const [next, endo]: readonly [typeof attrs, Endo<number>] = scrub.instrument.transfer(input, attrs)
+			attrs = next
+			current = domain.into(endo(current))
+		}
+		return current
+	}
+
+	it('brings a wrapping angle back to its start after a drag of the whole track', () => {
+		expect(dragged(true, 30, 200)).toBe(30)
+		expect(dragged(true, 30, 100)).toBe(210)
+	})
+
+	it('keeps the turn of an angle that does not wrap', () => {
+		expect(dragged(false, 10, 200)).toBe(370)
 	})
 })
