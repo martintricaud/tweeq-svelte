@@ -39,7 +39,7 @@ The wrapper also carries `data-color-mode`, set to the color mode, for the CSS r
 
 ## Components
 
-This version contains `Theme` and `InputNumber`. The other widgets will be added one at a time.
+This version contains `Theme`, `InputNumber` and `SelectionMarks`. The other widgets will be added one at a time.
 
 ### InputNumber
 
@@ -70,10 +70,43 @@ A press during which Scrub changes nothing counts as a click: the value stays as
 The field differs from Tweeq's in these ways:
 
 - What is typed must be a number; Tweeq also evaluates a JavaScript expression of `x`.
-- The right-click menu, the icons, the presets and the multi-selection are not part of this version.
+- The right-click menu, the icons and the presets are not part of this version.
 - Alt and Shift also scale the vertical movement that changes the speed, because olduvai's gain input scales both axes.
 - A press with only vertical movement counts as a click, where Tweeq counts any movement past 3 pixels as a drag.
 - Q rounds the value only during a drag, and only once the pointer moves after Q is pressed.
+
+### Multi-select
+
+Several `InputNumber` fields can be selected and then changed together. The selection is held by the package's host, not by the fields. `SelectionMarks` draws a ring around each selected field whose text does not have the focus; an application must place one `SelectionMarks` inside its `Theme`.
+
+```svelte
+<Theme>
+	<InputNumber bind:value={x} />
+	<InputNumber bind:value={y} />
+	<InputNumber bind:value={z} />
+	<SelectionMarks />
+</Theme>
+```
+
+The selection changes as follows:
+
+- A press on a field selects that field alone.
+- Shift+press selects every field whose rectangle meets the rectangle spanned by the field selected last and the pressed field.
+- Cmd+press or Ctrl+press adds the pressed field to the selection, or removes it if it is selected.
+- A press on the page outside every field clears the selection, unless Shift, Cmd or Ctrl is down. A press in a popover or a menu leaves the selection as it is.
+- Escape, when no drag is in progress, and Tab clear the selection.
+
+A drag on a selected field moves every selected field by the same amount, and Escape during the drag puts every one of them back. A press on a selected field that changes nothing narrows the selection to that field and gives its text the focus.
+
+The multi-select differs from Tweeq's in these ways:
+
+- Only `InputNumber` takes part; Tweeq also selects its other inputs.
+- Escape during a drag aborts the drag and keeps the selection.
+- A press on a selected field that shows a bar moves every selected field by the change it makes to the pressed one; Tweeq sets every selected field to the pressed value.
+- Shift+click and Cmd+click do not give the text the focus.
+- Focusing a field with the keyboard does not select it.
+- The arrow keys change only the field whose text has the focus.
+- The popup of commands for the selection is not part of this version.
 
 ## License
 

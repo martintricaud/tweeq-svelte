@@ -6,6 +6,7 @@
 		defaultBackgroundColor,
 		seedsOfSettings,
 		InputNumber,
+		SelectionMarks,
 		Theme,
 		themeVariables,
 	} from '../src/lib'
@@ -15,6 +16,7 @@
 	let ranged = $state(50)
 	let open = $state(0)
 	let stepped = $state(5)
+	let vector = $state([0, 10, 20, 30])
 	let grayColor = $state(DEFAULT_GRAY_COLOR)
 
 	// The color variables are the same in both modes; only their values differ.
@@ -65,6 +67,21 @@
 				<InputNumber bind:value={stepped} min={0} max={10} step={0.5} snap={2} />
 				<output>{stepped}</output>
 			</div>
+			<div class="row" data-demo="vector">
+				<code>four fields, no bounds</code>
+				<div class="fields">
+					{#each vector as _, i (i)}
+						<InputNumber bind:value={vector[i]} />
+					{/each}
+				</div>
+				<output>{vector.join(', ')}</output>
+			</div>
+			<p class="hint">
+				Shift+press selects the fields from the one selected last; Cmd or Ctrl+press adds or removes one. A
+				drag on a selected field moves every selected field. A press on the background, Escape or Tab clears the
+				selection.
+			</p>
+			<SelectionMarks />
 		</section>
 	</Theme>
 
@@ -136,6 +153,23 @@
 		align-items: center;
 		margin-block-end: var(--tq-gap-control);
 		font-size: 12px;
+	}
+
+	.row[data-demo='vector'] {
+		grid-template-columns: 220px 420px 120px;
+	}
+
+	.fields {
+		display: grid;
+		grid-template-columns: repeat(4, 1fr);
+		gap: var(--tq-gap-related);
+	}
+
+	.hint {
+		max-inline-size: 640px;
+		margin: 0;
+		font-size: 12px;
+		color: var(--tq-color-text-mute);
 	}
 
 	.modes {

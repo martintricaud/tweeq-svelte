@@ -9,10 +9,17 @@
  *
  * The keys reach the instruments through the router: each key source of the keyboard adapter is bound to
  * a port, and the host reads the ports, so that a program can bind another source in place of a key.
+ *
+ * The number elements can be selected together. The selection is a substrate of olduvai's, which Select
+ * writes to (`./select`). A press on an element selected along with others makes the selected numbers
+ * the target of the press: one held target, which Scrub and Jump reach as they reach a single number,
+ * and which moves every member by the change the instrument makes to the pressed one.
  */
 import {
 	booleanType,
+	correspondence,
 	createHost,
+	createSelection,
 	displacementGrip,
 	displacementInstrument,
 	endoType,
@@ -20,14 +27,29 @@ import {
 	fromKeyboard,
 	gripType,
 	heldPerformer,
+	nearest,
 	or,
 	pickUp,
+	pointRegion,
 	port,
 	scalarType,
+	selectionGrip,
 	signature,
 	sum,
 } from 'olduvai'
-import type {ContainerInput, DisplacementFeed, DisplacementState, Domain, Endo, Hit, Pt, Signature, Source} from 'olduvai'
+import type {
+	ContainerInput,
+	DisplacementFeed,
+	DisplacementState,
+	Domain,
+	Endo,
+	Hit,
+	Pt,
+	Rect,
+	Signature,
+	Source,
+	View,
+} from 'olduvai'
 import {type Readable, writable} from 'svelte/store'
 
 import {snapTo} from './number/domain'
@@ -37,6 +59,8 @@ import {scrub} from './number/scrub'
 import type {ScrubAttrs} from './number/scrub'
 import {keyFactor, step} from './number/step'
 import type {KeyIncrement, StepInput} from './number/step'
+import {bounding, movedTogether, selecting} from './select'
+import type {Pressed, SelectInput} from './select'
 
 /** The package's one olduvai host: every widget registers its targets and views here. */
 export const host = createHost()
@@ -44,13 +68,19 @@ export const host = createHost()
 export const {machine, router} = host
 
 /** The keys the number instruments read, named as `KeyboardEvent.key` names them. */
-export const KEYS = ['Alt', 'Shift', 'q', 'ArrowUp', 'ArrowDown', 'Escape', 'Enter'] as const
+export const KEYS = ['Alt', 'Shift', 'Meta', 'Control', 'q', 'ArrowUp', 'ArrowDown', 'Escape', 'Enter', 'Tab'] as const
 
 /** The container every InputNumber declares with `data-container`; each one is an element of it. */
 export const NUMBER_CONTAINER = 'tq-number'
 
 /** The name of the held target of the number element `id`. */
 export const numberTarget = (id: string): string => `${NUMBER_CONTAINER}:${id}`
+
+/** The selection substrate: it holds the names of the selected number targets. */
+export const SELECTION = 'tq-selection'
+
+/** The held target that stands for the selected numbers during a press on one of them. */
+export const SELECTED_NUMBERS = 'tq-selected-numbers'
 
 /**
  * What an InputNumber tells the host about itself. Values are in the terms the field shows.
@@ -83,8 +113,13 @@ export const scrubbing: Readable<DisplacementState<ScrubAttrs>> = {subscribe: sc
 const LEVEL = signature(booleanType, or, [true, false])
 const PRESSES = signature(scalarType, sum, [1, 2])
 
-/** Whether the keys that modulate the number instruments are down. */
-const levels = {slower: false, faster: false, snap: false}
+/** Whether the keys that modulate the number instruments, and the keys that extend and toggle the selection, are down. */
+const levels = {slower: false, faster: false, snap: false, extend: false, meta: false, control: false}
+
+const chosen = writable<ReadonlySet<string>>(new Set())
+
+/** The names of the selected number targets, as `numberTarget` gives them. */
+export const selectedNumbers: Readable<ReadonlySet<string>> = {subscribe: chosen.subscribe}
 
 type Entry = {readonly element: NumberElement; readonly performer: ReturnType<typeof heldPerformer<Endo<number>>>}
 
@@ -95,10 +130,12 @@ const numbers = new Map<string, Entry>()
  * movements while the pointer is locked. `applied` becomes true at the first value Scrub sends.
  * `unsnapped` is the value Scrub's commands lead to before snapping, or null before the first one: the
  * next command applies to it, so that a drag goes on moving under the snap, as Tweeq's does.
+ * `modified` is true when a key that extends or toggles the selection was down at the press.
  */
 type Hold = {
 	readonly id: string
 	readonly name: string
+	readonly modified: boolean
 	pointer: Pt
 	applied: boolean
 	locked: boolean
@@ -106,6 +143,21 @@ type Hold = {
 }
 
 let hold: Hold | null = null
+
+/**
+ * The selected numbers, while a press on one of them makes them its target. `representative` is the
+ * pressed element; `base` is its value at the press, and `moved` the value the commands lead it to,
+ * before snapping. `starts` gives each member's value at the press.
+ * It outlives `hold` until the end of the release or of the abort, whose commands still reach it.
+ */
+type Group = {
+	readonly representative: string
+	readonly base: number
+	readonly starts: ReadonlyMap<string, number>
+	moved: number
+}
+
+let group: Group | null = null
 
 /** The gain the levels give to a drag on `element`: 0.1 with Alt, its `snap` with Shift. */
 const gainOf = (element: NumberElement): number => keyFactor(levels, element.snap())
@@ -124,6 +176,47 @@ const performOn =
 		current.applied = true
 		current.unsnapped = next
 	}
+
+/**
+ * Gives the command of an instrument to the selected numbers. The command acts on the value of the
+ * pressed element, and every member moves by the change it makes there, from its own value at the
+ * press. For Scrub's endos, which add an amount, this is the same as applying the endo to each member;
+ * for a constant endo, such as the abort's, it puts every member back where it was.
+ * A value Scrub sends is snapped while Q is down, to each member's own `snap`.
+ */
+const performOnSelected = (holder: string | undefined, command: Endo<number>): void => {
+	if (group === null) return
+	const scrubbing = hold !== null && holder === 'scrub'
+	group.moved = command(group.moved)
+	for (const [member, value] of movedTogether(group.starts, group.base, group.moved)) {
+		const element = numbers.get(member)?.element
+		if (element === undefined) continue
+		element.write(element.domain().into(scrubbing && levels.snap ? snapTo(value, element.snap()) : value))
+	}
+	if (scrubbing && hold !== null) hold.applied = true
+}
+
+/** The view of the number elements: every InputNumber's root and grab zones, wherever they are on the page. */
+const marked = `[data-container="${NUMBER_CONTAINER}"][data-element], [data-container="${NUMBER_CONTAINER}"] [data-element]`
+const numberView: View = {
+	name: NUMBER_CONTAINER,
+	rect: () => ({left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight}),
+	graph: () =>
+		[...document.querySelectorAll<HTMLElement>(marked)].map(
+			shown => [shown.dataset.element ?? '', shown.getBoundingClientRect()] as const
+		),
+}
+
+/**
+ * Where the marks of the selected numbers go: the place of each selected element whose text does not
+ * have the focus. A focused field shows its own focus ring instead, as in Tweeq.
+ */
+export const selectionMarks = (names: ReadonlySet<string>): readonly {readonly id: string; readonly rect: Rect}[] =>
+	[...numbers].flatMap(([id, {element}]) => {
+		if (!names.has(numberTarget(id)) || element.focused()) return []
+		const rect = bounding(correspondence(numberView).image([id]))
+		return rect === undefined ? [] : [{id, rect}]
+	})
 
 const lockPointer = (current: Hold, element: NumberElement): void => {
 	const root = element.root()
@@ -148,6 +241,8 @@ type Hosting = {
 		readonly reach: (target: Entry['performer']) => unknown
 		readonly leave: (name: string) => void
 	}[]
+	/** Takes an element out of the selection. */
+	readonly forget: (id: string) => void
 }
 
 let hosting: Hosting | undefined
@@ -161,7 +256,25 @@ const startHosting = (): Hosting => {
 	const scrubHand = pickUp(machine, 'scrub', scrubbingInstrument, displacementGrip, from(machine, scrubInputs), [])
 	const jumpHand = pickUp(machine, 'jump', jump, once, from(machine, jumpInputs), [])
 	const stepHand = pickUp(machine, 'step', step, once, from(machine, stepInputs), [])
-	machine.output(scrubHand.attrsStream(), state => scrubbed.set(state))
+
+	const selection = createSelection(machine, router, SELECTION, new Set())
+	const selectInputs = machine.pushChannel<SelectInput>('select:inputs')
+	pickUp(machine, 'select', selecting(SELECTION, numberTarget), selectionGrip, from(machine, selectInputs), [selection])
+	machine.output(selection.states(), names => chosen.set(names))
+
+	const together = heldPerformer(machine, router, SELECTED_NUMBERS, endoType(scalarType), command =>
+		performOnSelected(together.holder(), command)
+	)
+	for (const hand of [scrubHand, jumpHand, stepHand]) hand.reach(together)
+
+	// During a press on the selected numbers, Scrub holds their target; its overlay is drawn on the pressed one.
+	machine.output(scrubHand.attrsStream(), state =>
+		scrubbed.set(
+			state.held?.to === SELECTED_NUMBERS && group !== null
+				? {...state, held: {...state.held, to: numberTarget(group.representative)}}
+				: state
+		)
+	)
 
 	const feed = (input: DisplacementFeed): void => scrubInputs.push(input)
 
@@ -196,6 +309,18 @@ const startHosting = (): Hosting => {
 	wire('number:snap', LEVEL, keyboard.keys.q.level, down => {
 		levels.snap = down
 	})
+	wire('select:extend', LEVEL, keyboard.keys.Shift.level, down => {
+		levels.extend = down
+	})
+	// Two ports, as a level port receives the values of its sources and not whether one of them is down.
+	wire('select:toggle', LEVEL, keyboard.keys.Meta.level, down => {
+		levels.meta = down
+	})
+	wire('select:toggle-alt', LEVEL, keyboard.keys.Control.level, down => {
+		levels.control = down
+	})
+	const clearSelection = (): void => selectInputs.push({kind: 'clear', chosen: selection.chosen()})
+	wire('select:clear', PRESSES, keyboard.keys.Tab.presses, clearSelection)
 
 	const focusedNumber = (): readonly [string, NumberElement] | undefined => {
 		for (const [id, {element}] of numbers) if (element.focused()) return [id, element]
@@ -218,14 +343,25 @@ const startHosting = (): Hosting => {
 	wire('number:down', PRESSES, keyboard.keys.ArrowDown.presses, count => stepBy(-count))
 	wire('number:commit', PRESSES, keyboard.keys.Enter.presses, () => focusedNumber()?.[1].commitText())
 
-	const abort = (): void => {
-		if (hold === null) return
+	// Escape aborts the press in progress, which keeps the selection; without one, it clears the
+	// selection, unless it is for a popover to close.
+	const escape = (): void => {
+		if (hold === null) {
+			if (document.querySelector('[popover="auto"]:popover-open') === null) clearSelection()
+			return
+		}
 		hold = null
 		feed({kind: 'abort'})
 		jumpInputs.push({kind: 'undo'})
+		selectInputs.push({kind: 'release', click: false})
+		// Escape arrives during a step of the machine, so the inputs above are handled after it, and the
+		// abort's command must still find the group: it is let go once they have run.
+		queueMicrotask(() => {
+			if (hold === null) group = null
+		})
 		unlockPointer()
 	}
-	wire('number:abort', PRESSES, keyboard.keys.Escape.presses, abort)
+	wire('number:abort', PRESSES, keyboard.keys.Escape.presses, escape)
 
 	const begin = (id: string, x: number, y: number): void => {
 		const entry = numbers.get(id)
@@ -235,11 +371,24 @@ const startHosting = (): Hosting => {
 		// a field that had it loses it, unless it is the one pressed.
 		const active = document.activeElement
 		if (active instanceof HTMLElement && element.root()?.contains(active) !== true) active.blur()
-		const name = numberTarget(id)
-		const p = {x, y}
-		hold = {id, name, pointer: p, applied: false, locked: false, unsnapped: null}
-		const {chart} = element.domain()
 		const before = element.read()
+		// Select has taken the press already: the pressed element may now be selected along with others.
+		const names = selection.chosen()
+		const members = [...numbers].filter(([member]) => names.has(numberTarget(member)))
+		const joint = names.size > 1 && names.has(numberTarget(id))
+		group = joint
+			? {
+					representative: id,
+					base: before,
+					moved: before,
+					starts: new Map(members.map(([member, each]) => [member, each.element.read()])),
+				}
+			: null
+		const name = joint ? SELECTED_NUMBERS : numberTarget(id)
+		const p = {x, y}
+		const modified = levels.extend || levels.meta || levels.control
+		hold = {id, name, modified, pointer: p, applied: false, locked: false, unsnapped: null}
+		const {chart} = element.domain()
 		jumpInputs.push({kind: 'press', to: name, chart, x, value: before, bar: element.jumps(), focused: element.focused()})
 		// Scrub starts from the value after the jump; an abort brings it back there, then Jump's undo to `before`.
 		feed({kind: 'gain', value: gainOf(element)})
@@ -250,27 +399,54 @@ const startHosting = (): Hosting => {
 	const end = (): void => {
 		const found = held()
 		hold = null
-		if (found === undefined) return
+		if (found === undefined) {
+			group = null
+			return
+		}
 		const {current, element} = found
 		feed({kind: 'feed', input: {kind: 'release'}, to: current.name})
 		unlockPointer()
 		// Provisional rule, recorded in the plan as an open decision: a press during which Scrub sent no
-		// value counts as a click. The jump it made is taken back and the text input gets the focus.
-		if (current.applied) {
-			jumpInputs.push({kind: 'forget'})
-		} else {
-			jumpInputs.push({kind: 'undo'})
-			element.focusText()
-		}
+		// value counts as a click. The jump it made is taken back, a selection of several narrows to the
+		// pressed element, and the text input gets the focus, unless the press was to extend or toggle
+		// the selection.
+		jumpInputs.push({kind: current.applied ? 'forget' : 'undo'})
+		selectInputs.push({kind: 'release', click: !current.applied})
+		group = null
+		if (!current.applied && !current.modified) element.focusText()
 	}
 
 	// The browser's zoom scales the pointer's movements, which pointer lock reports unscaled.
 	const zoom = (): number =>
 		window.outerWidth > 0 && window.innerWidth > 0 ? window.outerWidth / window.innerWidth : 1
 
+	/**
+	 * Where a press landed, for Select: on a number element, or set aside (on a disabled or claimed one,
+	 * in a popup or a menu, in a widget but on none of its elements, such as a focused field's text), or
+	 * on the background.
+	 */
+	const pressedAt = (event: PointerEvent): Pressed => {
+		const id = nearest(numberView, pointRegion(event.clientX, event.clientY))
+		const entry = id === undefined ? undefined : numbers.get(id)
+		if (id !== undefined && entry !== undefined)
+			return entry.element.disabled() || host.claimed(NUMBER_CONTAINER) ? {kind: 'aside'} : {kind: 'element', element: id}
+		const {target} = event
+		const aside = target instanceof Element && target.closest('[popover], [role="menu"], .TqMenu, [data-container]')
+		return aside ? {kind: 'aside'} : {kind: 'background'}
+	}
+
 	let primary = true
 	const onPointerDown = (event: PointerEvent): void => {
 		primary = event.button === 0 && event.isPrimary
+		if (!primary) return
+		selectInputs.push({
+			kind: 'press',
+			on: pressedAt(event),
+			extend: levels.extend,
+			toggle: levels.meta || levels.control,
+			chosen: selection.chosen(),
+			shown: numberView.graph(),
+		})
 	}
 	const onPointerMove = (event: PointerEvent): void => {
 		const found = held()
@@ -310,18 +486,12 @@ const startHosting = (): Hosting => {
 		{accepts, capture: true}
 	)
 
-	// Every InputNumber's root and grab zones, wherever they are on the page.
-	const marked = `[data-container="${NUMBER_CONTAINER}"][data-element], [data-container="${NUMBER_CONTAINER}"] [data-element]`
-	host.registerView({
-		name: NUMBER_CONTAINER,
-		rect: () => ({left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight}),
-		graph: () =>
-			[...document.querySelectorAll<HTMLElement>(marked)].map(
-				shown => [shown.dataset.element ?? '', shown.getBoundingClientRect()] as const
-			),
-	})
+	host.registerView(numberView)
 
-	return {hands: [scrubHand, jumpHand, stepHand]}
+	return {
+		hands: [scrubHand, jumpHand, stepHand],
+		forget: id => selectInputs.push({kind: 'forget', element: id}),
+	}
 }
 
 /**
@@ -333,12 +503,13 @@ export const registerNumber = (id: string, element: NumberElement): (() => void)
 	const performer = heldPerformer(machine, router, name, endoType(scalarType), performOn(id))
 	numbers.set(id, {element, performer})
 	hosting ??= startHosting()
-	const {hands} = hosting
+	const {hands, forget} = hosting
 	for (const hand of hands) hand.reach(performer)
 	return () => {
 		if (hold?.id === id) hold = null
 		for (const hand of hands) hand.leave(name)
 		performer.dispose()
 		numbers.delete(id)
+		forget(id)
 	}
 }
