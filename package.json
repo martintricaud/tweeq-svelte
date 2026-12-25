@@ -31,6 +31,7 @@
   "scripts": {
     "dev": "vite",
     "build": "svelte-package",
+    "build:demo": "vite build --base=/tweeq-svelte/ --outDir=../demo-dist --emptyOutDir",
     "lint:package": "publint",
     "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.node.json",
     "test": "vitest run"
