@@ -19,12 +19,19 @@
  * place that shows it. A press on the dial's absolute area picks the absolute instrument
  * (`./angle/absolute`), which points the angle at the pointer; a press anywhere else on the angle's
  * places picks Scrub, as on any number. The dial registers its geometry with `registerDial`.
+ *
+ * The channels of a color are number elements too: the swatch of an InputColorPad shows the hue, and
+ * each slider of its picker shows one channel. The 2D pad of the picker is not a number: every pad is
+ * an element of one olduvai container whose elements have a position, `(s, v)`, and olduvai's
+ * `displacementOnPlane`, run with `displace` by `host.displacement`, moves it. A pad registers itself
+ * with `registerPad`.
  */
 import {
 	booleanType,
 	correspondence,
 	createHost,
 	createSelection,
+	displace,
 	displacementGrip,
 	displacementInstrument,
 	endoType,
@@ -59,6 +66,8 @@ import {type Readable, writable} from 'svelte/store'
 
 import {absolute} from './angle/absolute'
 import type {AbsoluteAttrs, AbsoluteInput} from './angle/absolute'
+import {padAt, padMoved, padPlaced, padPosition} from './color/hsva'
+import type {PadSource} from './color/hsva'
 import {snapTo} from './number/domain'
 import {jump} from './number/jump'
 import type {JumpInput} from './number/jump'
@@ -111,6 +120,16 @@ export interface NumberElement {
 	increment(): KeyIncrement
 	focusText(): void
 	commitText(): void
+	/**
+	 * Whether the element takes part in the selection. True when absent. A press on an element that
+	 * does not is set aside: it leaves the selection as it is.
+	 */
+	selectable?(): boolean
+	/**
+	 * Whether a press without travel keeps the value the press set, as on a slider. False when absent:
+	 * the press then counts as a click, which takes back the jump and calls `focusText`.
+	 */
+	clickSets?(): boolean
 }
 
 /**
@@ -307,6 +326,9 @@ const lockPointer = (current: Hold, element: NumberElement): void => {
 	}
 }
 
+/** Whether a press on `element` can select it. */
+const selectable = (element: NumberElement): boolean => element.selectable?.() !== false
+
 const unlockPointer = (): void => {
 	if (document.pointerLockElement !== null) document.exitPointerLock()
 }
@@ -433,9 +455,10 @@ const startHosting = (): Hosting => {
 	wire('number:down', PRESSES, keyboard.keys.ArrowDown.presses, count => stepBy(-count))
 	wire('number:commit', PRESSES, keyboard.keys.Enter.presses, () => focusedNumber()?.[1].commitText())
 
-	// Escape aborts the press in progress, which keeps the selection; without one, it clears the
-	// selection, unless it is for a popover to close.
+	// Escape aborts the press in progress, on a number or on a pad, which keeps the selection; without
+	// one, it clears the selection, unless it is for a popover to close.
 	const escape = (): void => {
+		if (abortPad?.() === true) return
 		if (hold === null) {
 			if (document.querySelector('[popover="auto"]:popover-open') === null) clearSelection()
 			return
@@ -523,11 +546,12 @@ const startHosting = (): Hosting => {
 		// Provisional rule, recorded in the plan as an open decision: a press during which Scrub sent no
 		// value counts as a click. The jump it made is taken back, a selection of several narrows to the
 		// pressed element, and the text input gets the focus, unless the press was to extend or toggle
-		// the selection.
-		jumpInputs.push({kind: current.applied ? 'forget' : 'undo'})
+		// the selection. On an element whose press sets its value, such as a slider, the jump stays.
+		const sets = element.clickSets?.() === true
+		jumpInputs.push({kind: current.applied || sets ? 'forget' : 'undo'})
 		selectInputs.push({kind: 'release', click: !current.applied})
 		group = null
-		if (!current.applied && !current.modified) element.focusText()
+		if (!current.applied && !current.modified && !sets) element.focusText()
 	}
 
 	// The browser's zoom scales the pointer's movements, which pointer lock reports unscaled.
@@ -543,7 +567,9 @@ const startHosting = (): Hosting => {
 		const id = nearest(numberView, pointRegion(event.clientX, event.clientY))
 		const entry = id === undefined ? undefined : numbers.get(id)
 		if (id !== undefined && entry !== undefined)
-			return entry.element.disabled() || host.claimed(NUMBER_CONTAINER) ? {kind: 'aside'} : {kind: 'element', element: id}
+			return entry.element.disabled() || host.claimed(NUMBER_CONTAINER) || !selectable(entry.element)
+				? {kind: 'aside'}
+				: {kind: 'element', element: id}
 		const {target} = event
 		const aside = target instanceof Element && target.closest('[popover], [role="menu"], .TqMenu, [data-container]')
 		return aside ? {kind: 'aside'} : {kind: 'background'}
@@ -560,7 +586,10 @@ const startHosting = (): Hosting => {
 			extend: levels.extend,
 			toggle: levels.meta || levels.control,
 			chosen: selection.chosen(),
-			shown: numberView.graph(),
+			shown: numberView.graph().filter(([id]) => {
+				const entry = numbers.get(id)
+				return entry !== undefined && selectable(entry.element)
+			}),
 		})
 	}
 	const onPointerMove = (event: PointerEvent): void => {
@@ -637,5 +666,102 @@ export const registerNumber = (id: string, element: NumberElement): (() => void)
 		performer.dispose()
 		numbers.delete(id)
 		forget(id)
+	}
+}
+
+/** The container every color pad declares with `data-container`; each pad is an element of it. */
+export const PAD_CONTAINER = 'tq-color-pad'
+
+const pads = new Map<string, PadSource>()
+
+/** The press in progress on a pad: the pad, and the position of its element before the press. */
+let padHold: {readonly id: string; readonly before: Pt} | null = null
+
+const padHeldBy = writable<string | null>(null)
+
+/** The pad a press holds, which draws its handle larger; null outside such a press. */
+export const padHeld: Readable<string | null> = {subscribe: padHeldBy.subscribe}
+
+/** Puts the held pad back where it was before the press and ends the hold; false when no pad is held. */
+let abortPad: (() => boolean) | undefined
+
+const letPadGo = (): void => {
+	padHold = null
+	padHeldBy.set(null)
+}
+
+/** The view of the pads: each pad shows its one element over the whole of its place. */
+const padView: View = {
+	name: PAD_CONTAINER,
+	rect: () => ({left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight}),
+	graph: () =>
+		[...document.querySelectorAll<HTMLElement>(`[data-container="${PAD_CONTAINER}"][data-element]`)].map(
+			shown => [shown.dataset.element ?? '', shown.getBoundingClientRect()] as const
+		),
+}
+
+/**
+ * Registers the pads as a container whose elements have a position, taken by Displace whatever is in
+ * hand, and attaches Displace through `displacementOnPlane`. Displace has no abort on a plane: Escape
+ * puts the element back itself, then feeds Displace a release.
+ */
+const startPadHosting = (): void => {
+	host.registerPlaced(PAD_CONTAINER, padPlaced(id => pads.get(id)), true)
+	host.registerView(padView)
+	const planar = host.displacement('pad', displace)
+
+	// Added before the listeners of `attach`, so that it runs first: a press outside the handle puts the
+	// handle under the pointer, as Tweeq's pad does, and Displace then holds it there from the press.
+	const onPointerDown = (event: PointerEvent): void => {
+		if (event.button !== 0 || !event.isPrimary || host.claimed(PAD_CONTAINER)) return
+		const {target} = event
+		const root =
+			target instanceof Element
+				? target.closest<HTMLElement>(`[data-container="${PAD_CONTAINER}"][data-element]`)
+				: null
+		const id = root?.dataset.element
+		const pad = id === undefined ? undefined : pads.get(id)
+		const rect = pad?.rect()
+		if (id === undefined || pad === undefined || rect === undefined) return
+		const color = pad.read()
+		padHold = {id, before: padPosition(color)}
+		padHeldBy.set(id)
+		if (target === root) pad.write(padAt(color, rect, {x: event.clientX, y: event.clientY}))
+	}
+	window.addEventListener('pointerdown', onPointerDown, {capture: true})
+	window.addEventListener('pointerup', letPadGo, {capture: true})
+	planar.attach(window)
+
+	abortPad = () => {
+		const held = padHold
+		if (held === null) return false
+		letPadGo()
+		const pad = pads.get(held.id)
+		pad?.write(padMoved(pad.read(), held.before))
+		// The release ends Displace's hold; the moves that follow until the pointer is released move nothing.
+		planar.input({kind: 'up', hit: undefined, x: 0, y: 0})
+		return true
+	}
+}
+
+let padHosting = false
+
+/**
+ * Registers the pad `id`, and starts the hosting of the pads on the first call. Returns the function
+ * that removes the pad. The pad's root carries `data-container` set to `PAD_CONTAINER` and
+ * `data-element` set to `id`; a press on the root itself, outside the pad's handle, first puts the
+ * handle under the pointer.
+ */
+export const registerPad = (id: string, pad: PadSource): (() => void) => {
+	// The keys reach the pads through the hosting of the numbers: Escape is wired there.
+	hosting ??= startHosting()
+	if (!padHosting) {
+		startPadHosting()
+		padHosting = true
+	}
+	pads.set(id, pad)
+	return () => {
+		if (padHold?.id === id) letPadGo()
+		if (pads.get(id) === pad) pads.delete(id)
 	}
 }

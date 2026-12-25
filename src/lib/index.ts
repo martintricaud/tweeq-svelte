@@ -8,8 +8,11 @@ export {
 	machine,
 	NUMBER_CONTAINER,
 	numberTarget,
+	PAD_CONTAINER,
+	padHeld,
 	registerDial,
 	registerNumber,
+	registerPad,
 	router,
 	scrubbing,
 	SELECTED_NUMBERS,
@@ -21,12 +24,17 @@ export type {DialElement, DialPress, NumberElement} from './host'
 export {default as Theme} from './Theme.svelte'
 export {default as InputNumber} from './InputNumber.svelte'
 export {default as InputAngle} from './InputAngle.svelte'
+export {default as InputColorPad} from './InputColorPad.svelte'
+export {default as InputColorPicker} from './InputColorPicker.svelte'
+export {default as Popover} from './Popover.svelte'
 export {default as InputNumberScales} from './InputNumberScales.svelte'
 export {default as InputTextBase} from './InputTextBase.svelte'
 export {default as TweakOverlay} from './TweakOverlay.svelte'
 export {default as SelectionMarks} from './SelectionMarks.svelte'
 export * from './angle/absolute'
 export * from './angle/dial'
+export * from './color/hsva'
+export * from './color/pad'
 export * from './number/display'
 export * from './number/domain'
 export * from './number/inwardOffset'

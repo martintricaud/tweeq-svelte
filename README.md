@@ -39,7 +39,7 @@ The wrapper also carries `data-color-mode`, set to the color mode, for the CSS r
 
 ## Components
 
-This version contains `Theme`, `InputNumber`, `InputAngle` and `SelectionMarks`. The other widgets will be added one at a time.
+This version contains `Theme`, `InputNumber`, `InputAngle`, `InputColorPad`, `InputColorPicker` and `SelectionMarks`. The other widgets will be added one at a time.
 
 ### InputNumber
 
@@ -113,6 +113,47 @@ The angle differs from Tweeq's in these ways:
 - The pointer stays visible during a drag in the absolute area.
 - `InputRotary`, the dial alone, is not exported: the dial shows the number element that the field registers.
 
+### InputColorPad
+
+`InputColorPad` is a color swatch that opens a color picker. Its value is a CSS color string, bound with `bind:value`; the widget writes it as `#rrggbb`, or `#rrggbbaa` when the color is not opaque.
+
+```svelte
+<script lang="ts">
+	import {InputColorPad, Theme} from 'tweeq-svelte'
+
+	let fill = $state('#3b82f6a0')
+	let stroke = $state('#e5252a')
+</script>
+
+<Theme>
+	<InputColorPad bind:value={fill} />
+	<InputColorPad bind:value={stroke} alpha={false} />
+</Theme>
+```
+
+It takes the props `alpha` (true by default), which shows the alpha in the picker, and `disabled`. Inside, the color is a record of four channels: the hue in degrees, which wraps past 360, and the saturation, the value and the alpha, from 0 to 1. The swatch and every part of the picker are bound to that record in both directions. A string set from outside replaces the record; a gray or black keeps the hue and the saturation the record had. `InputColorPicker`, the picker alone, takes the record with `bind:hsva`.
+
+Three olduvai instruments act on the color through the package's host:
+
+- Scrub turns the hue while the pointer drags the swatch: 240 pixels of horizontal drag make one turn. The pointer is locked during the drag. Alt divides the speed by 10, Shift multiplies it by 15, and Q rounds the hue to a multiple of 15. An overlay shows the ring of hues, turned so that the current hue is at the top, and the hue in degrees. A press on the swatch without travel opens the picker, or closes it if it is open.
+- In the picker, the hue slider and the alpha slider are number elements, as `InputNumber` fields are. Jump sets the value under the press and Scrub then moves it with the pointer, unchanged from `InputNumber`. A drag on the hue slider continues past either end and wraps. A press without travel keeps the value it set.
+- The 2D pad is an element of an olduvai container whose elements have a position: its position is the saturation along x and the value along y. Displace, which olduvai runs on a plane with `displacementOnPlane`, moves it by the pointer's movement. A press on the pad outside its handle first puts the handle under the pointer.
+
+The channel values under the sliders are `InputNumber` fields bound to the hue, the saturation, the value and the alpha. What is typed or dragged in one of them changes the pad, the sliders and the swatch.
+
+Escape during any of these drags puts the color back where it was before the press. During a drag on the pad, Escape also closes the picker, as the browser closes a popover on Escape.
+
+The color pad differs from Tweeq's in these ways:
+
+- A drag on the swatch turns the hue. Tweeq's drag changes the saturation and the value, and turns the hue only while Shift, H or F is down; S, V, R, G, B and A or Alt make it change one channel.
+- The overlay of a drag on the swatch is centred on the swatch, and shows the ring of hues and the hue only. Tweeq centres it on the press and also draws the pad, the sliders and the colors of a mixed selection. The mouse wheel over the swatch does not turn the hue.
+- The pad and the sliders are drawn with CSS gradients. Tweeq draws them with WebGL shaders.
+- On the hue and alpha sliders, vertical movement changes the speed of the drag, as on an `InputNumber`, and a press on the handle also sets the value under the press. Tweeq's sliders follow the horizontal movement only, and a press on the handle sets nothing.
+- The channel values show HSV only. Tweeq also offers RGB and a hex code.
+- The presets, the eyedropper, copy and paste, the right-click menu, and the props `pickers`, `presets`, `mixed` and `mixedRelative` are not part of this version.
+- The swatch takes no part in the multi-select. Tweeq selects it with the other inputs.
+- The outline of the swatch is always drawn. Tweeq draws it only when the color is close to the background.
+
 ### Multi-select
 
 Several `InputNumber` fields can be selected and then changed together. The selection is held by the package's host, not by the fields. `SelectionMarks` draws a ring around each selected field whose text does not have the focus; an application must place one `SelectionMarks` inside its `Theme`.
@@ -138,7 +179,7 @@ A drag on a selected field moves every selected field by the same amount, and Es
 
 The multi-select differs from Tweeq's in these ways:
 
-- Only `InputNumber` and `InputAngle` take part; Tweeq also selects its other inputs.
+- Only `InputNumber` fields take part, including the field of an `InputAngle` and the channel values of a color picker. Tweeq also selects its other inputs, among them the color swatch.
 - Escape during a drag aborts the drag and keeps the selection.
 - A press on a selected field that shows a bar moves every selected field by the change it makes to the pressed one; Tweeq sets every selected field to the pressed value.
 - Shift+click and Cmd+click do not give the text the focus.

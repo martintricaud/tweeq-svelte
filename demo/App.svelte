@@ -6,6 +6,7 @@
 		defaultBackgroundColor,
 		seedsOfSettings,
 		InputAngle,
+		InputColorPad,
 		InputNumber,
 		SelectionMarks,
 		Theme,
@@ -20,6 +21,8 @@
 	let vector = $state([0, 10, 20, 30])
 	let wrapped = $state(30)
 	let turned = $state(10)
+	let translucent = $state('#3b82f6a0')
+	let opaque = $state('#e5252a')
 	let grayColor = $state(DEFAULT_GRAY_COLOR)
 
 	// The color variables are the same in both modes; only their values differ.
@@ -95,6 +98,22 @@
 				on the half of the dial on the side of its tip points the angle at the pointer. Q or Shift, or the
 				pointer in the ring of meters, snaps the angle to a multiple of 45 while it points.
 			</p>
+			<h2>InputColorPad</h2>
+			<div class="row" data-demo="color-alpha">
+				<code>alpha</code>
+				<InputColorPad bind:value={translucent} />
+				<output>{translucent}</output>
+			</div>
+			<div class="row" data-demo="color-opaque">
+				<code>alpha=false</code>
+				<InputColorPad bind:value={opaque} alpha={false} />
+				<output>{opaque}</output>
+			</div>
+			<p class="hint">
+				A horizontal drag on the swatch turns the hue; a click opens the picker. In the picker, a drag on the pad
+				moves the saturation along x and the value along y, and a drag on the hue slider goes on past either end.
+				Escape during any drag puts the color back.
+			</p>
 			<p class="hint">
 				Shift+press selects the fields from the one selected last; Cmd or Ctrl+press adds or removes one. A
 				drag on a selected field moves every selected field. A press on the background, Escape or Tab clears the
@@ -165,7 +184,8 @@
 		font-size: 14px;
 	}
 
-	.numbers .row + h2 {
+	.numbers .row + h2,
+	.numbers .hint + h2 {
 		margin-block-start: var(--tq-gap-section);
 	}
 
