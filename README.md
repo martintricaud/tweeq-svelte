@@ -108,7 +108,6 @@ The angle differs from Tweeq's in these ways:
 
 - One pixel of drag on the field adds 1.8 degrees. Tweeq's field adds 1 degree per pixel.
 - A drag on the dial sets whole degrees. Tweeq keeps the fractions of a degree.
-- The snap keys snap the angle from the next movement of the pointer on. Tweeq snaps it as soon as the key goes down.
 - Escape during a drag on the field or on the dial puts the angle back where it was at the press and ends the drag. Tweeq cannot cancel a drag once it has started.
 - A press on the dial outside its absolute area without travel gives the text of the field the focus, as a press on the field does. Tweeq gives the focus to the dial.
 - The keys A and R, which force the absolute and the relative mode in Tweeq, and the right-click menu that brings the angle within one turn, are not part of this version.
@@ -190,6 +189,7 @@ The multi-select differs from Tweeq's in these ways:
 - Only `InputNumber` fields take part, including the field of an `InputAngle` and the channel values of a color picker. Tweeq also selects its other inputs, among them the color swatch.
 - Escape during a drag aborts the drag and keeps the selection.
 - A press on a selected field that shows a bar moves every selected field by the change it makes to the pressed one; Tweeq sets every selected field to the pressed value.
+- During a drag on several selected numbers, the pressed number snaps, with Q or on its dial, and the others move by the change it makes. Tweeq snaps each selected number to a multiple of its own `snap`.
 - Shift+click and Cmd+click do not give the text the focus.
 - Focusing a field with the keyboard does not select it.
 - The arrow keys change only the field whose text has the focus.

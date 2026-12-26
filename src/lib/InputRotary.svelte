@@ -6,12 +6,12 @@
 	 * mode), and the half of the dial on the side of its tip, the absolute area, where the press first
 	 * points the angle at the pointer (Tweeq's absolute mode). It handles no input itself. It tells the
 	 * host its geometry, and while a press on it is in progress it draws the overlay from the host's
-	 * state of that press.
+	 * state of that press and from Scrub's state, which says whether the values are snapped.
 	 */
 	import type {Pt} from 'olduvai'
 
 	import {keptWithin, metersPath, radialLine, turnLabel, turnTrace} from './angle/dial'
-	import {DIAL_CONTAINER, dialPress, NUMBER_CONTAINER, registerDial} from './host'
+	import {DIAL_CONTAINER, dialPress, NUMBER_CONTAINER, registerDial, scrubbing} from './host'
 	import TweakOverlay from './TweakOverlay.svelte'
 
 	interface Props {
@@ -58,7 +58,8 @@
 		const c = centre()
 		const [inner, outer] = band()
 		const radius = Math.hypot(press.pointer.x - c.x, press.pointer.y - c.y)
-		const {start, turned, snaps: snapped} = press
+		const {start, turned} = press
+		const snapped = $scrubbing.attrs.snap
 		const path =
 			press.mode === 'absolute'
 				? radialLine(c, turned + angleOffset, inputHeight, radius)

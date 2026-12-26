@@ -22,8 +22,13 @@
  * centre in degrees, and y is constant (`./angle/dial`). The chart of such a press maps one degree of
  * turn to one degree of value, so the angle turns as the pointer turns around the centre. A press on the
  * dial's absolute area, the half on the side of its tip, first points the angle at the pointer through
- * Jump. During a press on the dial, the host snaps the values it writes to the dial's `snap` while Q or
- * Shift is down, or while the pointer is within the ring of meters, and the keys do not change the gain.
+ * Jump.
+ *
+ * Scrub snaps the values it sends to the multiple the press target offers: the field's `snap`, or the
+ * dial's. Its level input `snap` is fed by the level port `scrub:snap`, to which Q is bound. During a
+ * press on a dial, two routing rules feed that port too: Shift, which then no longer feeds
+ * `number:faster` and so does not change the gain, and the level that is on while the pointer is
+ * within the dial's ring of meters.
  *
  * The hue and alpha sliders of a color picker are number elements too. The 2D pad of the picker is not
  * a number: every pad is an element of one olduvai container whose elements have a position, `(s, v)`,
@@ -53,6 +58,7 @@ import {
 	gripType,
 	heldPerformer,
 	inputsOf,
+	levelPort,
 	nearest,
 	openValuePorts,
 	or,
@@ -62,6 +68,7 @@ import {
 	scalarType,
 	selectionGrip,
 	signature,
+	source,
 	sum,
 	valuesGrip,
 } from 'olduvai'
@@ -73,8 +80,12 @@ import type {
 	Domain,
 	Endo,
 	Hit,
+	Level,
+	OpenedPort,
+	Port,
 	Pt,
 	Rect,
+	RuleVerdict,
 	Signature,
 	Source,
 	ValuesControl,
@@ -97,7 +108,6 @@ import {
 	swatchRouting,
 } from './color/hsva'
 import type {Channel, ColorRecord, PadSource, SwatchSources} from './color/hsva'
-import {snapTo} from './number/domain'
 import {jump} from './number/jump'
 import type {JumpInput} from './number/jump'
 import {scrub} from './number/scrub'
@@ -164,8 +174,9 @@ export interface NumberElement {
 /**
  * What the dial of an angle tells the host about itself. `root` holds every place of the dial: a press
  * inside it is a press on the dial. `centre` is in client pixels. `offset` is the direction of the value
- * 0. `snap` is the multiple a drag on the dial snaps to. `band` is the ring of meters, in pixels from the
- * centre: a drag on the dial with the pointer within it snaps.
+ * 0. `snap` is the multiple a drag on the dial snaps to, which a press on the dial offers to Scrub.
+ * `band` is the ring of meters, in pixels from the centre: a drag on the dial with the pointer within it
+ * snaps.
  */
 export interface DialElement {
 	root(): Element | undefined
@@ -180,7 +191,7 @@ export interface DialElement {
  * which first points the angle at the pointer, and `relative` elsewhere. `origin` is the pressed point
  * and `pointer` the pointer, in client pixels. `start` is the angle's value at the press. `turned` is
  * the value the drag leads to, as written, before the angle's domain brings it within one turn: the
- * overlay draws the turn from `start` to it. `snaps` is whether the values written are snapped now.
+ * overlay draws the turn from `start` to it.
  */
 export interface DialPress {
 	readonly id: string
@@ -189,7 +200,6 @@ export interface DialPress {
 	readonly pointer: Pt
 	readonly start: number
 	readonly turned: number
-	readonly snaps: boolean
 }
 
 const dials = new Map<string, DialElement>()
@@ -221,12 +231,9 @@ const PRESSES = signature(scalarType, sum, [1, 2])
 const levels = {
 	slower: false,
 	faster: false,
-	snap: false,
 	extend: false,
 	meta: false,
 	control: false,
-	angleSnap: false,
-	angleSnapShift: false,
 }
 
 const chosen = writable<ReadonlySet<string>>(new Set())
@@ -239,26 +246,21 @@ type Entry = {readonly element: NumberElement; readonly performer: ReturnType<ty
 const numbers = new Map<string, Entry>()
 
 /**
- * A press on a dial: whether it is on the absolute area, the dial's geometry taken at the press, the
- * pointer in the dial's polar frame, which Scrub receives, and `snaps`, whether the values written are
- * snapped now, as `dialSnaps` last said.
+ * A press on a dial: whether it is on the absolute area, the dial's geometry taken at the press, and the
+ * pointer in the dial's polar frame, which Scrub receives.
  */
 type DialHold = {
 	readonly mode: DialPress['mode']
 	readonly centre: Pt
-	readonly snap: number
 	readonly band: readonly [number, number]
 	polar: Polar
-	snaps: boolean
 }
 
 /**
  * The press in progress on a number element. `pointer` is where the pointer is, in client pixels,
  * accumulated from its movements while the pointer is locked. `applied` becomes true at the first value
- * Scrub sends, and at the press on a dial's absolute area. `unsnapped` is the value the commands lead
- * to before snapping, or null before the first one: the next command applies to it, so that a drag goes
- * on moving under the snap, as Tweeq's does. `modified` is true when a key that extends or toggles the
- * selection was down at the press. `dial` is null unless the press is on a dial.
+ * Scrub sends, and at the press on a dial's absolute area. `modified` is true when a key that extends or
+ * toggles the selection was down at the press. `dial` is null unless the press is on a dial.
  */
 type Hold = {
 	readonly id: string
@@ -268,15 +270,14 @@ type Hold = {
 	pointer: Pt
 	applied: boolean
 	locked: boolean
-	unsnapped: number | null
 }
 
 let hold: Hold | null = null
 
 /**
  * The selected numbers, while a press on one of them makes them its target. `representative` is the
- * pressed element; `base` is its value at the press, and `moved` the value the commands lead it to,
- * before snapping. `starts` gives each member's value at the press.
+ * pressed element; `base` is its value at the press, and `moved` the value the commands lead it to.
+ * `starts` gives each member's value at the press.
  * It outlives `hold` until the end of the release or of the abort, whose commands still reach it.
  */
 type Group = {
@@ -290,62 +291,29 @@ let group: Group | null = null
 
 /**
  * The gain the levels give to the drag `current` on `element`: 0.1 with Alt, its `snap` with Shift. A
- * drag on a dial has no gain, as in Tweeq: there, Shift snaps.
+ * drag on a dial has no gain, as in Tweeq: there, Shift feeds the snap port instead of `number:faster`.
  */
 const gainOf = (current: Hold, element: NumberElement): number =>
 	current.dial === null ? keyFactor(levels, element.snap()) : 1
 
 /**
- * Whether the values a drag on a dial writes are snapped now: Q or Shift is down, or the pointer is
- * within the ring of meters, as in Tweeq's InputRotary.
- */
-const dialSnaps = (dial: DialHold, pointer: Pt): boolean =>
-	levels.angleSnap || levels.angleSnapShift || inRing(dial.centre, pointer, dial.band)
-
-/**
- * The multiple the values written to `element` during `current` are snapped to now, or null. On a dial,
- * the dial's `snap`, while `dialSnaps`; elsewhere, the element's `snap`, while Q is down.
- */
-const snapOf = (current: Hold, element: NumberElement): number | null => {
-	if (current.dial !== null) return dialSnaps(current.dial, current.pointer) ? current.dial.snap : null
-	return levels.snap ? element.snap() : null
-}
-
-const snapped = (value: number, snap: number | null): number => (snap === null ? value : snapTo(value, snap))
-
-/**
- * The hold whose snapping applies to a command that `holder` gives to the target of `name`: every
- * command during a press on a dial, and Scrub's during any other press. Null when there is none.
+ * The hold that a command `holder` gives to the target of `name` belongs to: every command during a
+ * press on a dial, which includes Jump's on the absolute area, and Scrub's during any other press. The
+ * command then marks the hold as applied and moves the dial's overlay. Null when there is none.
  */
 const steering = (holder: string | undefined, name: string): Hold | null =>
 	hold !== null && hold.name === name && (holder === 'scrub' || hold.dial !== null) ? hold : null
 
-/** Tells the dial's overlay the value a drag on the dial leads to. */
-const turnTo = (current: Hold, value: number): void => {
-	if (current.dial !== null) dialPressed.update(press => press && {...press, turned: value})
+/**
+ * Tells the dial's overlay that the drag changed the value by `by`. The overlay adds the changes to the
+ * value at the press, so that its turn does not start again when the angle's domain brings the value
+ * within one turn.
+ */
+const turnBy = (current: Hold, by: number): void => {
+	if (current.dial !== null) dialPressed.update(press => press && {...press, turned: press.turned + by})
 }
 
-/**
- * Takes the snapping of the press `current` on a dial as `dialSnaps` says now. When it changes, the
- * value is written again from the value before snapping, so that it snaps, or stops snapping, at once,
- * as in Tweeq, and not at the next move that turns the pointer. The overlay is told either way.
- */
-const resnapDial = (current: Hold): void => {
-	const {dial} = current
-	if (dial === null) return
-	const snaps = dialSnaps(dial, current.pointer)
-	const changed = snaps !== dial.snaps
-	dial.snaps = snaps
-	dialPressed.update(press => press && {...press, pointer: current.pointer, snaps})
-	if (!changed) return
-	if (group !== null && current.name === SELECTED_NUMBERS) performOnSelected(undefined, value => value)
-	else performOn(current.id)(value => value)
-}
-
-/**
- * Gives the command of an instrument to the element `id`. During a hold, the value is snapped as
- * `snapOf` says, and the next command applies to the value before snapping.
- */
+/** Gives the command of an instrument to the element `id`, and during a hold marks it as applied. */
 const performOn =
 	(id: string) =>
 	(command: Endo<number>): void => {
@@ -353,36 +321,34 @@ const performOn =
 		if (entry === undefined) return
 		const {element, performer} = entry
 		const current = steering(performer.holder(), numberTarget(id))
-		const next = command(current?.unsnapped ?? element.read())
-		const shown = current === null ? next : snapped(next, snapOf(current, element))
-		element.write(element.domain().into(shown))
+		const before = element.read()
+		const next = command(before)
+		element.write(element.domain().into(next))
 		if (current === null) return
 		current.applied = true
-		current.unsnapped = next
-		turnTo(current, shown)
+		turnBy(current, next - before)
 	}
 
 /**
  * Gives the command of an instrument to the selected numbers. The command acts on the value of the
  * pressed element, and every member moves by the change it makes there, from its own value at the
  * press. For Scrub's endos, which add an amount, this is the same as applying the endo to each member;
- * for a constant endo, such as the abort's, it puts every member back where it was.
- * During a hold, each member's value is snapped as `snapOf` says: to the member's own `snap` while Q is
- * down, or to the pressed dial's `snap`.
+ * for a constant endo, such as the abort's, it puts every member back where it was. When Scrub snaps,
+ * the pressed element's value is a multiple of its snap and the other members move by the same change,
+ * so their values are not snapped.
  */
 const performOnSelected = (holder: string | undefined, command: Endo<number>): void => {
 	if (group === null) return
 	const current = steering(holder, SELECTED_NUMBERS)
+	const before = group.moved
 	group.moved = command(group.moved)
 	for (const [member, value] of movedTogether(group.starts, group.base, group.moved)) {
 		const element = numbers.get(member)?.element
-		if (element === undefined) continue
-		element.write(element.domain().into(current === null ? value : snapped(value, snapOf(current, element))))
+		if (element !== undefined) element.write(element.domain().into(value))
 	}
 	if (current === null) return
 	current.applied = true
-	const pressed = numbers.get(group.representative)?.element
-	if (pressed !== undefined) turnTo(current, snapped(group.moved, snapOf(current, pressed)))
+	turnBy(current, group.moved - before)
 }
 
 /** The view of the number elements: every InputNumber's root and grab zones, and every dial, wherever they are on the page. */
@@ -454,6 +420,23 @@ const unlockPointer = (): void => {
 	if (document.pointerLockElement !== null) document.exitPointerLock()
 }
 
+/**
+ * A level the host computes: a boolean source named `name`, off at first. `set` pushes a new state on
+ * the source's channel when it differs from the current one; the source's `current` returns that state.
+ */
+const hostLevel = (name: string): {readonly level: Level; readonly set: (on: boolean) => void} => {
+	const channel = machine.pushChannel<boolean>(name)
+	let state = false
+	return {
+		level: source(name, LEVEL, () => from(machine, channel), () => state),
+		set: on => {
+			if (on === state) return
+			state = on
+			channel.push(on)
+		},
+	}
+}
+
 /** What `startHosting` sets up once, on the first registration. */
 type Hosting = {
 	readonly hands: readonly {
@@ -500,12 +483,27 @@ const startHosting = (): Hosting => {
 
 	const feed = (input: DisplacementFeed): void => scrubInputs.push(input)
 
-	/** Opens a port, binds `bound` to it, and calls `use` with each value that reaches it. */
-	const wire = <T>(name: string, declared: Signature<T>, bound: Source<T>, use: (value: T) => void): void => {
-		const inlet = router.open(port(name, declared))
+	// On from a press on a dial until its release or abort.
+	const dialHeld = hostLevel('dial:held')
+	// On while, during a press on a dial, the pointer is within the dial's ring of meters.
+	const inRingLevel = hostLevel('dial:in-ring')
+	/** Turns both dial levels off, after the release or the abort has been fed to Scrub. */
+	const letDialGo = (): void => {
+		inRingLevel.set(false)
+		dialHeld.set(false)
+	}
+
+	/** Opens `opened`, binds `bound` to it, calls `use` with each value that reaches it, and returns it. */
+	const wirePort = <T>(opened: Port<T>, bound: Source<T>, use: (value: T) => void): OpenedPort<T> => {
+		const inlet = router.open(opened)
 		inlet.bind(bound)
 		machine.output(inlet.stream(), use)
+		return inlet
 	}
+
+	/** Opens the port `name`, which merges the changes of its sources, and wires it as `wirePort` does. */
+	const wire = <T>(name: string, declared: Signature<T>, bound: Source<T>, use: (value: T) => void): OpenedPort<T> =>
+		wirePort(port(name, declared), bound, use)
 
 	const held = (): {readonly current: Hold; readonly element: NumberElement} | undefined => {
 		const entry = hold === null ? undefined : numbers.get(hold.id)
@@ -522,31 +520,32 @@ const startHosting = (): Hosting => {
 		stepInputs.push({kind: 'level', key: 'slower', down})
 		regain()
 	})
-	wire('number:faster', LEVEL, keyboard.keys.Shift.level, down => {
+	// A level port, so that Shift's state is read again when a rule stops suspending it from the port.
+	const fasterPort = wirePort(levelPort('number:faster'), keyboard.keys.Shift.level, down => {
 		levels.faster = down
 		stepInputs.push({kind: 'level', key: 'faster', down})
 		regain()
 	})
-	// The snap input of the number elements: while it is on, a value sent during a hold is snapped.
-	wire('number:snap', LEVEL, keyboard.keys.q.level, down => {
-		levels.snap = down
-	})
-	// The snap keys of a drag on a dial: Q or Shift, as in Tweeq's InputRotary. Two ports, as below.
-	const angleSnap = (): void => {
-		if (hold !== null) resnapDial(hold)
+
+	// Scrub's level input `snap`: Q feeds it, and during a press on a dial the rules below add Shift and
+	// the pointer's being within the dial's ring of meters. Scrub ignores a value equal to its state.
+	const snapPort = router.open(levelPort('scrub:snap'))
+	snapPort.bind(keyboard.keys.q.level)
+	machine.output(snapPort.stream(), on =>
+		feed({kind: 'feed', input: {kind: 'level', name: 'snap', on}, to: hold?.name ?? null})
+	)
+	// The rules are declared once, at the pick-up of Scrub, and never revoked: Scrub stays in hand.
+	const declare = (verdict: RuleVerdict): void => {
+		if (!verdict.ok) throw new Error(`a rule of the dial's snapping was refused: ${verdict.reason}`)
 	}
-	wire('angle:snap', LEVEL, keyboard.keys.q.level, down => {
-		levels.angleSnap = down
-		angleSnap()
-	})
-	wire('angle:snap-shift', LEVEL, keyboard.keys.Shift.level, down => {
-		levels.angleSnapShift = down
-		angleSnap()
-	})
+	const shift = keyboard.keys.Shift.level
+	declare(router.rule({while: dialHeld.level, source: shift, port: snapPort, insteadOf: fasterPort}))
+	declare(router.rule({while: dialHeld.level, source: inRingLevel.level, port: snapPort}))
+
 	wire('select:extend', LEVEL, keyboard.keys.Shift.level, down => {
 		levels.extend = down
 	})
-	// Two ports, as a level port receives the values of its sources and not whether one of them is down.
+	// Two ports, as a port made by `port` receives the values of its sources and not whether one of them is down.
 	wire('select:toggle', LEVEL, keyboard.keys.Meta.level, down => {
 		levels.meta = down
 	})
@@ -588,6 +587,7 @@ const startHosting = (): Hosting => {
 		hold = null
 		dialPressed.set(null)
 		feed({kind: 'abort'})
+		letDialGo()
 		jumpInputs.push({kind: 'undo'})
 		selectInputs.push({kind: 'release', click: false})
 		// Escape arrives during a step of the machine, so the inputs above are handled after it, and the
@@ -635,25 +635,27 @@ const startHosting = (): Hosting => {
 			const mode = hit.container === DIAL_CONTAINER ? 'absolute' : 'relative'
 			const centre = dial.centre()
 			const polar = polarAt(centre, p)
-			const turn: DialHold = {mode, centre, snap: dial.snap(), band: dial.band(), polar, snaps: false}
-			turn.snaps = dialSnaps(turn, p)
+			const band = dial.band()
+			const turn: DialHold = {mode, centre, band, polar}
 			// A press on the absolute area sets the angle: it is never a click.
 			const absolute = mode === 'absolute'
 			const current: Hold = {...pressing(id, name, modified, p), dial: turn, applied: absolute}
 			hold = current
-			dialPressed.set({id, mode, origin: p, pointer: p, start: before, turned: before, snaps: turn.snaps})
+			dialPressed.set({id, mode, origin: p, pointer: p, start: before, turned: before})
 			const chart = turnChart(element.domain().chart.bounds)
 			// On the absolute area, Jump points the angle at the pointer, the short way.
 			const pointed = before + signedAngleBetween(polar.angle - dial.offset(), before)
 			jumpInputs.push({kind: 'press', to: name, chart, x: pointed, value: before, bar: absolute, focused: false})
-			grab(current, element, chart, polarPoint(polar))
+			inRingLevel.set(inRing(centre, p, band))
+			dialHeld.set(true)
+			grab(current, element, chart, polarPoint(polar), dial.snap())
 			return
 		}
 		const current = pressing(id, name, modified, p)
 		hold = current
 		const {chart} = element.domain()
 		jumpInputs.push({kind: 'press', to: name, chart, x, value: before, bar: element.jumps(), focused: element.focused()})
-		grab(current, element, chart, p)
+		grab(current, element, chart, p, element.snap())
 	}
 
 	/** A press on a number element, with nothing applied yet. */
@@ -665,18 +667,18 @@ const startHosting = (): Hosting => {
 		pointer: p,
 		applied: false,
 		locked: false,
-		unsnapped: null,
 	})
 
 	/**
-	 * Gives the press `current` to Scrub, at the point `at` of its frame, through `chart`.
+	 * Gives the press `current` to Scrub, at the point `at` of its frame, through `chart`, with `snap`
+	 * as the multiple Scrub snaps to while its level `snap` is on.
 	 * Scrub starts from the value after the jump; an abort brings it back there, then Jump's undo to the
 	 * value before the press.
 	 */
-	const grab = (current: Hold, element: NumberElement, chart: Chart<number>, at: Pt): void => {
+	const grab = (current: Hold, element: NumberElement, chart: Chart<number>, at: Pt, snap: number): void => {
 		feed({kind: 'gain', value: gainOf(current, element)})
 		feed({kind: 'feed', input: {kind: 'move', p: at}, to: null})
-		feed({kind: 'feed', input: {kind: 'press', target: {chart, value: element.read()}}, to: current.name})
+		feed({kind: 'feed', input: {kind: 'press', target: {chart, value: element.read(), snap}}, to: current.name})
 	}
 
 	const end = (): void => {
@@ -689,6 +691,7 @@ const startHosting = (): Hosting => {
 		const {current, element} = found
 		dialPressed.set(null)
 		feed({kind: 'feed', input: {kind: 'release'}, to: current.name})
+		letDialGo()
 		unlockPointer()
 		// Provisional rule, recorded in the plan as an open decision: a press during which Scrub sent no
 		// value counts as a click. The jump it made is taken back, a selection of several narrows to the
@@ -752,7 +755,8 @@ const startHosting = (): Hosting => {
 		const {dial} = current
 		if (dial !== null) {
 			dial.polar = polarMoved(dial.polar, current.pointer)
-			resnapDial(current)
+			dialPressed.update(press => press && {...press, pointer: current.pointer})
+			inRingLevel.set(inRing(dial.centre, current.pointer, dial.band))
 		}
 		const p = dial === null ? current.pointer : polarPoint(dial.polar)
 		feed({kind: 'feed', input: {kind: 'move', p}, to: current.name})
