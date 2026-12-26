@@ -1,9 +1,10 @@
 /**
- * The geometry of an angle's dial, as Tweeq's InputRotary draws it: angles around a centre, and the SVG
- * paths of what the dial's overlay shows. Angles are in degrees, measured clockwise on the screen from
- * the direction of the positive x axis, as CSS `rotate` measures them.
+ * The geometry of an angle's dial, as Tweeq's InputRotary draws it: angles around a centre, the dial's
+ * polar frame, in which a drag on the dial is given to Scrub, and the SVG paths of what the dial's
+ * overlay shows. Angles are in degrees, measured clockwise on the screen from the direction of the
+ * positive x axis, as CSS `rotate` measures them.
  */
-import type {Pt, Rect} from 'olduvai'
+import type {Chart, Pt, Rect} from 'olduvai'
 
 /** The degrees in one turn. */
 export const TURN = 360
@@ -20,6 +21,52 @@ export const signedAngleBetween = (target: number, source: number): number =>
 
 /** The direction of `p` seen from `centre`. */
 export const angleAround = (centre: Pt, p: Pt): number => (Math.atan2(p.y - centre.y, p.x - centre.x) * 180) / Math.PI
+
+/**
+ * The angle the pointer turns around `centre` when it moves from `from` to `to`, the short way, from
+ * -180 up to 180 excluded. It is 0 when either point is on the centre, which has no direction.
+ */
+export const sweepAround = (centre: Pt, from: Pt, to: Pt): number => {
+	const on = (p: Pt): boolean => p.x === centre.x && p.y === centre.y
+	return on(from) || on(to) ? 0 : signedAngleBetween(angleAround(centre, to), angleAround(centre, from))
+}
+
+/**
+ * The pointer in the polar frame of a dial. `angle` is the pointer's direction from `centre`, unwrapped:
+ * it is the sum of the turns the pointer has made around the centre, so that it goes on past 180 and
+ * past -180, and grows by 360 for each clockwise loop. `p` is the last point off the centre, in client
+ * pixels: a pointer that crosses the centre turns, from there, the short way.
+ */
+export interface Polar {
+	readonly centre: Pt
+	readonly p: Pt
+	readonly angle: number
+}
+
+/** The pointer at `p`, in the polar frame of the dial whose centre is `centre`. */
+export const polarAt = (centre: Pt, p: Pt): Polar => ({centre, p, angle: angleAround(centre, p)})
+
+/** The pointer after it moves to `p`: the angle grows by the turn from the last point to `p`. */
+export const polarMoved = (polar: Polar, p: Pt): Polar =>
+	p.x === polar.centre.x && p.y === polar.centre.y
+		? polar
+		: {...polar, p, angle: polar.angle + sweepAround(polar.centre, polar.p, p)}
+
+/**
+ * The point Scrub receives for the pointer: x is the unwrapped angle, in degrees, and y is 0, so that
+ * the distance from the centre never changes Scrub's gain.
+ */
+export const polarPoint = (polar: Polar): Pt => ({x: polar.angle, y: 0})
+
+/**
+ * The chart of a drag on the dial, in the polar frame: one degree of the pointer's turn is one degree of
+ * the value. `bounds` are the bounds of the angle's domain.
+ */
+export const turnChart = (bounds: Chart<number>['bounds']): Chart<number> => ({
+	toPixel: v => v,
+	fromPixel: px => px,
+	bounds,
+})
 
 /** The point at `radius` from `centre` in the direction `angle`. */
 export const pointAt = (centre: Pt, angle: number, radius: number): Pt => {
@@ -83,6 +130,10 @@ export const turnLabel = (value: number): string => {
 /** Whether `radius` lies within `band`, both ends included. */
 export const inBand = (radius: number, band: readonly [number, number]): boolean =>
 	band[0] <= radius && radius <= band[1]
+
+/** Whether `p` lies within the ring around `centre` whose radii are `band`, both ends included. */
+export const inRing = (centre: Pt, p: Pt, band: readonly [number, number]): boolean =>
+	inBand(Math.hypot(p.x - centre.x, p.y - centre.y), band)
 
 /** The point where the segment from `a` to `b` crosses the segment from `c` to `d`, if they cross. */
 const crossing = (a: Pt, b: Pt, c: Pt, d: Pt): Pt | undefined => {

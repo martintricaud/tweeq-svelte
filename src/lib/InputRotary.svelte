@@ -2,23 +2,23 @@
 	/**
 	 * The dial of an angle, ported from Tweeq's InputRotary. It shows the value of the number element
 	 * `id`, which the InputNumber beside it registers, and declares two places of that element: the
-	 * whole dial, where a press picks Scrub (Tweeq's relative mode), and the half of the dial on the side
-	 * of its tip, the absolute area, where a press picks the absolute instrument (Tweeq's absolute mode).
-	 * It handles no input itself. It tells the host where its centre is, and while a press on it is in
-	 * progress it draws the overlay from the state of the instrument the press picked.
+	 * whole dial, where a drag turns the angle as the pointer turns around the centre (Tweeq's relative
+	 * mode), and the half of the dial on the side of its tip, the absolute area, where the press first
+	 * points the angle at the pointer (Tweeq's absolute mode). It handles no input itself. It tells the
+	 * host its geometry, and while a press on it is in progress it draws the overlay from the host's
+	 * state of that press.
 	 */
 	import type {Pt} from 'olduvai'
 
-	import {snapping} from './angle/absolute'
 	import {keptWithin, metersPath, radialLine, turnLabel, turnTrace} from './angle/dial'
-	import {absoluteState, DIAL_CONTAINER, dialPress, NUMBER_CONTAINER, registerDial, scrubbing} from './host'
+	import {DIAL_CONTAINER, dialPress, NUMBER_CONTAINER, registerDial} from './host'
 	import TweakOverlay from './TweakOverlay.svelte'
 
 	interface Props {
 		/** The name of the number element whose value the dial shows. */
 		id: string
 		value: number
-		/** The multiple the absolute instrument snaps to, and the step of the meters. */
+		/** The multiple a drag on the dial snaps to, and the step of the meters. */
 		snap?: number
 		/** The direction of the value 0, in degrees clockwise from the right: -90 puts it at the top. */
 		angleOffset?: number
@@ -27,7 +27,7 @@
 
 	let {id, value, snap = 45, angleOffset = -90, disabled = false}: Props = $props()
 
-	/** The outer radius of the snap band, in pixels, as in Tweeq. */
+	/** The outer radius of the ring of meters, in pixels, as in Tweeq. */
 	const BAND_OUTER = 160
 	/** How far the label stays from the edges of the window, in pixels. */
 	const LABEL_MARGIN = 40
@@ -49,24 +49,21 @@
 	const press = $derived($dialPress?.id === id ? $dialPress : null)
 	const markerId = $derived(`tq-rotary-arrow-${id}`)
 
-	/** What the overlay draws, from the state of the instrument the press picked. */
+	/**
+	 * What the overlay draws, from the press: on the absolute area, the line from the centre to the
+	 * pointer at the angle; elsewhere, the turn made since the press.
+	 */
 	const overlay = $derived.by(() => {
 		if (press === null) return null
 		const c = centre()
 		const [inner, outer] = band()
 		const radius = Math.hypot(press.pointer.x - c.x, press.pointer.y - c.y)
-		const held = $absoluteState.held
-		const snapped = press.mode === 'absolute' && snapping($absoluteState)
-		const scrubbed = $scrubbing.attrs.held
+		const {start, turned, snaps: snapped} = press
 		const path =
 			press.mode === 'absolute'
-				? held === null
-					? ''
-					: radialLine(c, held.sent + angleOffset, inputHeight, radius)
-				: scrubbed === null
-					? ''
-					: turnTrace(c, scrubbed.start + angleOffset, scrubbed.sent + angleOffset, inputHeight * 4, inputHeight / 4)
-		const active = snapped && held !== null && held.sent % snap === 0 ? radialLine(c, held.sent + angleOffset, inner, outer) : ''
+				? radialLine(c, turned + angleOffset, inputHeight, radius)
+				: turnTrace(c, start + angleOffset, turned + angleOffset, inputHeight * 4, inputHeight / 4)
+		const active = snapped && turned % snap === 0 ? radialLine(c, turned + angleOffset, inner, outer) : ''
 		const bounds = {
 			left: LABEL_MARGIN,
 			top: LABEL_MARGIN,

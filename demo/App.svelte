@@ -94,9 +94,10 @@
 				<output>{turned}</output>
 			</div>
 			<p class="hint">
-				A drag on the field or on the left half of the dial turns the angle by the horizontal movement; a press
-				on the half of the dial on the side of its tip points the angle at the pointer. Q or Shift, or the
-				pointer in the ring of meters, snaps the angle to a multiple of 45 while it points.
+				A drag on the field turns the angle by the horizontal movement. A drag on the dial turns it as the
+				pointer turns around the dial's centre; a press on the half of the dial on the side of its tip first
+				points the angle at the pointer. During a drag on the dial, Q or Shift, or the pointer in the ring of
+				meters, snaps the angle to a multiple of 45.
 			</p>
 			<h2>InputColorPad</h2>
 			<div class="row" data-demo="color-alpha">

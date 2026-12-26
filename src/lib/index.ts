@@ -1,6 +1,5 @@
 export * from './theme'
 export {
-	absoluteState,
 	DIAL_CONTAINER,
 	dialPress,
 	host,
@@ -31,7 +30,6 @@ export {default as InputNumberScales} from './InputNumberScales.svelte'
 export {default as InputTextBase} from './InputTextBase.svelte'
 export {default as TweakOverlay} from './TweakOverlay.svelte'
 export {default as SelectionMarks} from './SelectionMarks.svelte'
-export * from './angle/absolute'
 export * from './angle/dial'
 export * from './color/hsva'
 export * from './color/pad'

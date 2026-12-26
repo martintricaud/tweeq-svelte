@@ -5,11 +5,17 @@ import {
 	arcPath,
 	circlePath,
 	inBand,
+	inRing,
 	keptWithin,
 	metersPath,
 	pointAt,
+	polarAt,
+	polarMoved,
+	polarPoint,
 	radialLine,
 	signedAngleBetween,
+	sweepAround,
+	turnChart,
 	turnLabel,
 	turnTrace,
 	unsignedMod,
@@ -47,6 +53,63 @@ describe('angleAround and pointAt', () => {
 		const p = pointAt({x: 10, y: 10}, 90, 5)
 		expect(p.x).toBeCloseTo(10)
 		expect(p.y).toBeCloseTo(15)
+	})
+})
+
+describe('sweepAround', () => {
+	it('gives the turn around the centre, clockwise on the screen as positive', () => {
+		expect(sweepAround(O, {x: 1, y: 0}, {x: 0, y: 1})).toBeCloseTo(90)
+		expect(sweepAround(O, {x: 0, y: 1}, {x: 1, y: 0})).toBeCloseTo(-90)
+	})
+
+	it('turns the short way across the direction of -180 and 180', () => {
+		expect(sweepAround(O, {x: -1, y: 0.01}, {x: -1, y: -0.01})).toBeCloseTo(1.146, 3)
+	})
+
+	it('gives 0 when either point is on the centre', () => {
+		expect(sweepAround(O, O, {x: 1, y: 0})).toBe(0)
+		expect(sweepAround(O, {x: 1, y: 0}, O)).toBe(0)
+	})
+
+	it('matches Tweeq for a press 8 px below the centre and a move 5 px right', () => {
+		expect(sweepAround(O, {x: 0, y: 8}, {x: 5, y: 8})).toBeCloseTo(-32.005, 3)
+	})
+})
+
+describe('the polar frame', () => {
+	/** The pointer moved through `points` in order, from the first. */
+	const through = (points: readonly {x: number; y: number}[]) =>
+		points.slice(1).reduce(polarMoved, polarAt(O, points[0] ?? O))
+
+	it('starts at the direction of the pointer', () => {
+		expect(polarAt(O, {x: 0, y: 1}).angle).toBe(90)
+	})
+
+	it('accumulates a full clockwise loop as 360, past the seam at 180', () => {
+		const loop = Array.from({length: 13}, (_, i) => pointAt(O, 90 + i * 30, 10))
+		expect(through(loop).angle).toBeCloseTo(90 + 360)
+	})
+
+	it('accumulates an anticlockwise loop as -360', () => {
+		const loop = Array.from({length: 13}, (_, i) => pointAt(O, -i * 30, 10))
+		expect(through(loop).angle).toBeCloseTo(-360)
+	})
+
+	it('keeps the last point off the centre while the pointer is on it', () => {
+		const polar = through([{x: 1, y: 0}, O, {x: 0, y: 1}])
+		expect(polar.angle).toBeCloseTo(90)
+		expect(polar.p).toEqual({x: 0, y: 1})
+	})
+
+	it('gives Scrub the unwrapped angle as x and a constant y', () => {
+		const polar = through([{x: 0, y: 10}, {x: -10, y: 0}, {x: 0, y: -10}])
+		expect(polarPoint(polar)).toEqual({x: 270, y: 0})
+	})
+
+	it('charts one degree of turn as one degree of value, within the given bounds', () => {
+		const chart = turnChart([-Infinity, Infinity])
+		expect(chart.fromPixel(chart.toPixel(30) + 45)).toBe(75)
+		expect(chart.bounds).toEqual([-Infinity, Infinity])
 	})
 })
 
@@ -101,6 +164,11 @@ describe('inBand and keptWithin', () => {
 		expect(inBand(96, [96, 160])).toBe(true)
 		expect(inBand(160, [96, 160])).toBe(true)
 		expect(inBand(161, [96, 160])).toBe(false)
+	})
+
+	it('measures the ring from its centre', () => {
+		expect(inRing({x: 10, y: 10}, {x: 10, y: 110}, [96, 160])).toBe(true)
+		expect(inRing({x: 10, y: 10}, {x: 10, y: 50}, [96, 160])).toBe(false)
 	})
 
 	const rect = {left: 0, top: 0, right: 100, bottom: 100}

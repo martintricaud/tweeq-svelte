@@ -95,23 +95,24 @@ The field differs from Tweeq's in these ways:
 
 It takes the props `wrap`, `snap`, `angleOffset` (-90 by default, which puts 0 at the top of the dial), `precision`, `disabled` and `invalid`. Without `wrap`, the angle keeps its count of turns: a drag past 360 shows 370. With `wrap`, the angle stays from 0 up to 360 excluded, and a drag past 360 continues from 0. `snap` is the multiple the dial snaps to, 45 when absent, and the field's `snap`, 10 when absent.
 
-The dial and the field show one number element. Two instruments act on it:
+The dial and the field show one number element. Two instruments of `InputNumber` act on it, unchanged:
 
-- Scrub, the instrument of `InputNumber`, unchanged. It acts on a press on the field, and on a press on the dial outside its absolute area (Tweeq's relative mode). The angle's domain makes 200 pixels of horizontal drag one turn. During a drag that starts on the dial, the dial's overlay draws the turn made since the press: a circle per whole turn, then an arc that ends in an arrow.
-- The absolute instrument, which holds the angle from a press on the dial's absolute area, the half of the dial on the side of its tip, except the small disk at its centre (Tweeq's absolute mode). The press points the angle at the pointer, the short way, and the angle then follows the pointer's turns around the centre of the dial, so a pointer that goes once around adds a turn. Q or Shift, or the pointer within the ring of meters, snaps the angle to a multiple of `snap`. The overlay draws a line from the centre to the pointer at the angle.
+- Scrub acts on a press on the field, where 200 pixels of horizontal drag make one turn, and on a press on the dial. On the dial, the host gives Scrub the pointer's turn around the centre of the dial, in degrees, in place of the pointer's horizontal position, so the angle turns as the pointer turns: a pointer that goes once around clockwise adds 360. The distance from the centre does not change the speed.
+- Jump acts on a press on the dial's absolute area, the half of the dial on the side of its tip, except the small disk at its centre (Tweeq's absolute mode). The press points the angle at the pointer, the short way; the drag that follows turns it as on the rest of the dial.
 
-Escape during either drag puts the angle back where it was before the press. Selected angles move together under both instruments, as selected numbers do.
+During a drag on the dial, Q or Shift, or the pointer within the ring of meters, snaps the angle to a multiple of `snap`. Alt and Shift do not change the speed there. The overlay draws the turn made since the press, as a circle per whole turn and then an arc that ends in an arrow; on the absolute area, it draws a line from the centre towards the pointer at the angle.
+
+Escape during either drag puts the angle back where it was before the press. Selected angles move together, as selected numbers do: a drag on the dial of one of them turns each by the same angle.
 
 The angle differs from Tweeq's in these ways:
 
-- A drag on the dial outside its absolute area changes the angle by the horizontal movement, as a drag on the field does. Tweeq changes it by the pointer's turn around the centre of the dial.
 - One pixel of drag on the field adds 1.8 degrees. Tweeq's field adds 1 degree per pixel.
-- In a drag on the dial outside its absolute area, Shift multiplies the speed by the field's `snap` and Q snaps to the field's `snap`, as on any field. Tweeq snaps to the dial's `snap` with either key, or when the pointer is within the ring of meters.
-- The angle the absolute instrument sets is rounded to 2 decimals.
+- A drag on the dial sets whole degrees. Tweeq keeps the fractions of a degree.
+- The snap keys snap the angle from the next movement of the pointer on. Tweeq snaps it as soon as the key goes down.
 - Escape during a drag on the field or on the dial puts the angle back where it was at the press and ends the drag. Tweeq cannot cancel a drag once it has started.
-- A press on the dial without travel gives the text of the field the focus, as a press on the field does. Tweeq gives the focus to the dial.
+- A press on the dial outside its absolute area without travel gives the text of the field the focus, as a press on the field does. Tweeq gives the focus to the dial.
 - The keys A and R, which force the absolute and the relative mode in Tweeq, and the right-click menu that brings the angle within one turn, are not part of this version.
-- The pointer stays visible during a drag in the absolute area.
+- The pointer stays visible during a drag on the dial. Tweeq hides it.
 - `InputRotary`, the dial alone, is not exported: the dial shows the number element that the field registers.
 
 ### InputColorPad
