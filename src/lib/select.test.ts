@@ -89,15 +89,26 @@ describe('movedTogether', () => {
 })
 
 describe('Select', () => {
-	it('selects a pressed element alone', () => {
+	it('drops the selection at a plain press on an unselected element, and selects it at a click', () => {
 		const s = bench('a', 'c')
 		s.press(on('b'))
+		expect(s.chosen()).toEqual(names())
+		s.release(true)
 		expect(s.chosen()).toEqual(names('b'))
+	})
+
+	it('selects nothing after a drag on an unselected element', () => {
+		const s = bench()
+		s.press(on('b'))
+		s.release(false)
+		expect(s.chosen()).toEqual(names())
+		expect(s.attrs().anchor).toBe('b')
 	})
 
 	it('adds with Shift every element from the one selected last to the pressed one', () => {
 		const s = bench()
 		s.press(on('a'))
+		s.release(true)
 		s.press(on('c'), {extend: true})
 		expect(s.chosen()).toEqual(names('a', 'b', 'c'))
 		s.press(on('d'), {extend: true})
@@ -114,6 +125,7 @@ describe('Select', () => {
 	it('toggles with Cmd or Ctrl', () => {
 		const s = bench()
 		s.press(on('a'))
+		s.release(true)
 		s.press(on('c'), {toggle: true})
 		expect(s.chosen()).toEqual(names('a', 'c'))
 		s.press(on('a'), {toggle: true})

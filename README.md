@@ -177,7 +177,7 @@ Several `InputNumber` fields can be selected and then changed together. The sele
 
 The selection changes as follows:
 
-- A press on a field selects that field alone.
+- A click on a field selects that field alone. A plain press on an unselected field clears the selection; a drag from that press selects nothing, as Tweeq selects an input only when its text takes the focus.
 - Shift+press selects every field whose rectangle meets the rectangle spanned by the field selected last and the pressed field.
 - Cmd+press or Ctrl+press adds the pressed field to the selection, or removes it if it is selected.
 - A press on the page outside every field clears the selection, unless Shift, Cmd or Ctrl is down. A press in a popover or a menu leaves the selection as it is.

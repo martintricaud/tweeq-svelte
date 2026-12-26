@@ -50,7 +50,8 @@ export type SelectInput =
 
 /**
  * The state of Select. `anchor` is the element it selected last, from which Shift+press selects a range.
- * `narrowing` is the element pressed while selected along with others, until the release.
+ * `narrowing` is the element a plain press was on, until the release: the selection becomes that
+ * element alone if the press turns out to be a click.
  */
 export interface SelectAttrs {
 	readonly anchor: string | null
@@ -175,7 +176,10 @@ export const selecting = (
 					: [{anchor: element, narrowing: null}, send('add', [element])]
 			if (selected && chosen.size > 1) return [{anchor, narrowing: element}, nothing]
 			if (selected) return [{anchor: element, narrowing: null}, nothing]
-			return [{anchor: element, narrowing: null}, send('replace', [element])]
+			// A plain press on an unselected element drops the selection; the element itself is selected
+			// at the release when the press was a click, as Tweeq selects an input when its text takes
+			// the focus, and not during a drag.
+			return [{anchor: element, narrowing: element}, chosen.size === 0 ? nothing : send('replace', [])]
 		},
 	}
 }
