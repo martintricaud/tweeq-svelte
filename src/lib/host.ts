@@ -445,6 +445,8 @@ type Hosting = {
 	}[]
 	/** Takes an element out of the selection. */
 	readonly forget: (id: string) => void
+	/** Turns the dial levels off, for a dial whose element goes during a press on it. */
+	readonly letDialGo: () => void
 	/** The levels of the keys that the swatches' routing rules watch. */
 	readonly swatchLevels: SwatchSources['levels']
 }
@@ -797,6 +799,7 @@ const startHosting = (): Hosting => {
 	return {
 		hands,
 		forget: id => selectInputs.push({kind: 'forget', element: id}),
+		letDialGo,
 		swatchLevels: {Shift: keyboard.keys.Shift.level, Alt: keyboard.keys.Alt.level},
 	}
 }
@@ -810,10 +813,14 @@ export const registerNumber = (id: string, element: NumberElement): (() => void)
 	const performer = heldPerformer(machine, router, name, endoType(scalarType), performOn(id))
 	numbers.set(id, {element, performer})
 	hosting ??= startHosting()
-	const {hands, forget} = hosting
+	const {hands, forget, letDialGo} = hosting
 	for (const hand of hands) hand.reach(performer)
 	return () => {
-		if (hold?.id === id) hold = null
+		if (hold?.id === id) {
+			// A dial pressed when its element goes would otherwise keep the dial levels, and their rules, on.
+			if (hold.dial !== null) letDialGo()
+			hold = null
+		}
 		for (const hand of hands) hand.leave(name)
 		performer.dispose()
 		numbers.delete(id)
