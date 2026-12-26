@@ -252,6 +252,11 @@
 		box-shadow: 0 0 0 1px var(--outline);
 	}
 
+	/* The ring above shows the focus; the browser's outline, which a press also brings, does not. */
+	.swatch:focus {
+		outline: none;
+	}
+
 	.swatch:disabled {
 		cursor: not-allowed;
 		opacity: 0.4;

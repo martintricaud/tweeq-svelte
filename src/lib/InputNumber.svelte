@@ -295,6 +295,12 @@
 		background: var(--tq-color-input);
 	}
 
+	/* The host gives the field itself the focus at a press, so that the keys reach the page. That focus
+	 * is not shown: only the text input's is, as in Tweeq. */
+	.TqInputNumber:focus {
+		outline: none;
+	}
+
 	/* Until it has the focus, the whole field is there to drag. */
 	.TqInputNumber:not(:focus-within):not(:has(:disabled)) {
 		cursor: ew-resize;

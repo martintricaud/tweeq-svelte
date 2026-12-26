@@ -239,8 +239,9 @@ type Entry = {readonly element: NumberElement; readonly performer: ReturnType<ty
 const numbers = new Map<string, Entry>()
 
 /**
- * A press on a dial: whether it is on the absolute area, the dial's geometry taken at the press, and
- * the pointer in the dial's polar frame, which Scrub receives.
+ * A press on a dial: whether it is on the absolute area, the dial's geometry taken at the press, the
+ * pointer in the dial's polar frame, which Scrub receives, and `snaps`, whether the values written are
+ * snapped now, as `dialSnaps` last said.
  */
 type DialHold = {
 	readonly mode: DialPress['mode']
@@ -248,6 +249,7 @@ type DialHold = {
 	readonly snap: number
 	readonly band: readonly [number, number]
 	polar: Polar
+	snaps: boolean
 }
 
 /**
@@ -321,6 +323,23 @@ const steering = (holder: string | undefined, name: string): Hold | null =>
 /** Tells the dial's overlay the value a drag on the dial leads to. */
 const turnTo = (current: Hold, value: number): void => {
 	if (current.dial !== null) dialPressed.update(press => press && {...press, turned: value})
+}
+
+/**
+ * Takes the snapping of the press `current` on a dial as `dialSnaps` says now. When it changes, the
+ * value is written again from the value before snapping, so that it snaps, or stops snapping, at once,
+ * as in Tweeq, and not at the next move that turns the pointer. The overlay is told either way.
+ */
+const resnapDial = (current: Hold): void => {
+	const {dial} = current
+	if (dial === null) return
+	const snaps = dialSnaps(dial, current.pointer)
+	const changed = snaps !== dial.snaps
+	dial.snaps = snaps
+	dialPressed.update(press => press && {...press, pointer: current.pointer, snaps})
+	if (!changed) return
+	if (group !== null && current.name === SELECTED_NUMBERS) performOnSelected(undefined, value => value)
+	else performOn(current.id)(value => value)
 }
 
 /**
@@ -512,13 +531,9 @@ const startHosting = (): Hosting => {
 	wire('number:snap', LEVEL, keyboard.keys.q.level, down => {
 		levels.snap = down
 	})
-	// The snap keys of a drag on a dial: Q or Shift, as in Tweeq's InputRotary. Two ports, as below. A
-	// change is shown on the dial's overlay at once; the values are snapped from the next move on.
+	// The snap keys of a drag on a dial: Q or Shift, as in Tweeq's InputRotary. Two ports, as below.
 	const angleSnap = (): void => {
-		const dial = hold?.dial
-		if (hold === null || dial === null || dial === undefined) return
-		const snaps = dialSnaps(dial, hold.pointer)
-		dialPressed.update(press => press && {...press, snaps})
+		if (hold !== null) resnapDial(hold)
 	}
 	wire('angle:snap', LEVEL, keyboard.keys.q.level, down => {
 		levels.angleSnap = down
@@ -620,12 +635,13 @@ const startHosting = (): Hosting => {
 			const mode = hit.container === DIAL_CONTAINER ? 'absolute' : 'relative'
 			const centre = dial.centre()
 			const polar = polarAt(centre, p)
-			const turn: DialHold = {mode, centre, snap: dial.snap(), band: dial.band(), polar}
+			const turn: DialHold = {mode, centre, snap: dial.snap(), band: dial.band(), polar, snaps: false}
+			turn.snaps = dialSnaps(turn, p)
 			// A press on the absolute area sets the angle: it is never a click.
 			const absolute = mode === 'absolute'
 			const current: Hold = {...pressing(id, name, modified, p), dial: turn, applied: absolute}
 			hold = current
-			dialPressed.set({id, mode, origin: p, pointer: p, start: before, turned: before, snaps: dialSnaps(turn, p)})
+			dialPressed.set({id, mode, origin: p, pointer: p, start: before, turned: before, snaps: turn.snaps})
 			const chart = turnChart(element.domain().chart.bounds)
 			// On the absolute area, Jump points the angle at the pointer, the short way.
 			const pointed = before + signedAngleBetween(polar.angle - dial.offset(), before)
@@ -736,8 +752,7 @@ const startHosting = (): Hosting => {
 		const {dial} = current
 		if (dial !== null) {
 			dial.polar = polarMoved(dial.polar, current.pointer)
-			const snaps = dialSnaps(dial, current.pointer)
-			dialPressed.update(press => press && {...press, pointer: current.pointer, snaps})
+			resnapDial(current)
 		}
 		const p = dial === null ? current.pointer : polarPoint(dial.polar)
 		feed({kind: 'feed', input: {kind: 'move', p}, to: current.name})
