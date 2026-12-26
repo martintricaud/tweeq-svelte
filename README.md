@@ -98,7 +98,7 @@ It takes the props `wrap`, `snap`, `angleOffset` (-90 by default, which puts 0 a
 The dial and the field show one number element. Two instruments act on it:
 
 - Scrub, the instrument of `InputNumber`, unchanged. It acts on a press on the field, and on a press on the dial outside its absolute area (Tweeq's relative mode). The angle's domain makes 200 pixels of horizontal drag one turn. During a drag that starts on the dial, the dial's overlay draws the turn made since the press: a circle per whole turn, then an arc that ends in an arrow.
-- The absolute instrument, which holds the angle from a press on the dial's absolute area, the half of the dial on the side of its tip (Tweeq's absolute mode). The press points the angle at the pointer, the short way, and the angle then follows the pointer's turns around the centre of the dial, so a pointer that goes once around adds a turn. Q or Shift, or the pointer within the ring of meters, snaps the angle to a multiple of `snap`. The overlay draws a line from the centre to the pointer at the angle.
+- The absolute instrument, which holds the angle from a press on the dial's absolute area, the half of the dial on the side of its tip, except the small disk at its centre (Tweeq's absolute mode). The press points the angle at the pointer, the short way, and the angle then follows the pointer's turns around the centre of the dial, so a pointer that goes once around adds a turn. Q or Shift, or the pointer within the ring of meters, snaps the angle to a multiple of `snap`. The overlay draws a line from the centre to the pointer at the angle.
 
 Escape during either drag puts the angle back where it was before the press. Selected angles move together under both instruments, as selected numbers do.
 
@@ -108,6 +108,7 @@ The angle differs from Tweeq's in these ways:
 - One pixel of drag on the field adds 1.8 degrees. Tweeq's field adds 1 degree per pixel.
 - In a drag on the dial outside its absolute area, Shift multiplies the speed by the field's `snap` and Q snaps to the field's `snap`, as on any field. Tweeq snaps to the dial's `snap` with either key, or when the pointer is within the ring of meters.
 - The angle the absolute instrument sets is rounded to 2 decimals.
+- Escape during a drag on the field or on the dial puts the angle back where it was at the press and ends the drag. Tweeq cannot cancel a drag once it has started.
 - A press on the dial without travel gives the text of the field the focus, as a press on the field does. Tweeq gives the focus to the dial.
 - The keys A and R, which force the absolute and the relative mode in Tweeq, and the right-click menu that brings the angle within one turn, are not part of this version.
 - The pointer stays visible during a drag in the absolute area.
@@ -141,7 +142,7 @@ Three olduvai instruments act on the color through the package's host:
 
 The channel values under the sliders are `InputNumber` fields bound to the hue, the saturation, the value and the alpha. What is typed or dragged in one of them changes the pad, the sliders and the swatch.
 
-Escape during any of these drags puts the color back where it was before the press. During a drag on the pad, Escape also closes the picker, as the browser closes a popover on Escape.
+Escape during any of these drags puts the color back where it was before the press. During a drag on the pad or on the hue slider, Escape also closes the picker, as the browser closes a popover on Escape.
 
 The color pad differs from Tweeq's in these ways:
 
@@ -149,6 +150,8 @@ The color pad differs from Tweeq's in these ways:
 - The overlay of a drag on the swatch is centred on the swatch, and shows the ring of hues and the hue only. Tweeq centres it on the press and also draws the pad, the sliders and the colors of a mixed selection. The mouse wheel over the swatch does not turn the hue.
 - The pad and the sliders are drawn with CSS gradients. Tweeq draws them with WebGL shaders.
 - On the hue and alpha sliders, vertical movement changes the speed of the drag, as on an `InputNumber`, and a press on the handle also sets the value under the press. Tweeq's sliders follow the horizontal movement only, and a press on the handle sets nothing.
+- Escape during a drag on the swatch, the pad or a slider puts the color back where it was at the press. Tweeq cannot cancel a drag once it has started; its Escape only closes the picker.
+- Vertical movement during a drag on the swatch changes the speed of the drag, as on an `InputNumber`. In Tweeq it moves the value, and does nothing while Shift is down.
 - The channel values show HSV only. Tweeq also offers RGB and a hex code.
 - The presets, the eyedropper, copy and paste, the right-click menu, and the props `pickers`, `presets`, `mixed` and `mixedRelative` are not part of this version.
 - The swatch takes no part in the multi-select. Tweeq selects it with the other inputs.

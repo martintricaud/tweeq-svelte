@@ -492,6 +492,16 @@ const startHosting = (): Hosting => {
 		// a field that had it loses it, unless it is the one pressed.
 		const active = document.activeElement
 		if (active instanceof HTMLElement && element.root()?.contains(active) !== true) active.blur()
+		// A press whose default is prevented gives the document no focus. Safari then sends the keys that
+		// follow to whatever had it, such as the address bar, so the modifiers never reach the keyboard
+		// adapter on window. The pressed element takes the focus itself; a focus from a press draws no ring.
+		if (document.activeElement === null || document.activeElement === document.body) {
+			const root = element.root()
+			if (root instanceof HTMLElement) {
+				if (!root.hasAttribute('tabindex')) root.tabIndex = -1
+				root.focus({preventScroll: true})
+			}
+		}
 		const before = element.read()
 		// Select has taken the press already: the pressed element may now be selected along with others.
 		const names = selection.chosen()
