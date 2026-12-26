@@ -71,7 +71,7 @@ The field differs from Tweeq's in these ways:
 
 - What is typed must be a number; Tweeq also evaluates a JavaScript expression of `x`.
 - The right-click menu, the icons and the presets are not part of this version.
-- Alt and Shift also scale the vertical movement that changes the speed, because olduvai's gain input scales both axes.
+- Escape during a drag puts the value back where it was at the press and ends the drag. Tweeq has no way to cancel a drag once it has started; its Escape only clears the multi-selection.
 - A press with only vertical movement counts as a click, where Tweeq counts any movement past 3 pixels as a drag.
 - Q rounds the value only during a drag, and only once the pointer moves after Q is pressed.
 
