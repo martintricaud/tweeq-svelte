@@ -21,10 +21,11 @@ import type {ScrubAttrs} from './scrub'
 const unit: Chart<number> = {...linearChart([0, 1], [0, 1]), bounds: [-Infinity, Infinity]}
 
 const move = (x: number, y = 0): DisplacementInput => ({kind: 'move', p: {x, y}})
-const pressOn = (value: number, chart: Chart<number> = unit): DisplacementInput => ({
+const pressOn = (value: number, chart: Chart<number> = unit, snap?: number): DisplacementInput => ({
 	kind: 'press',
-	target: {chart, value},
+	target: snap === undefined ? {chart, value} : {chart, value, snap},
 })
+const level = (on: boolean, name = 'snap'): DisplacementInput => ({kind: 'level', name, on})
 
 /** The state and the last endo after a sequence of inputs, fed to Scrub's transfer directly. */
 const run = (...inputs: DisplacementInput[]): readonly [ScrubAttrs, Endo<number>] =>
@@ -81,6 +82,71 @@ describe("Scrub's transfer", () => {
 	})
 })
 
+describe("Scrub's snapping", () => {
+	it('sends, when snapping turns on during a hold at 60 on a grid of 45, the endo that gives 45 at once', () => {
+		const [attrs, endo] = run(move(0), pressOn(60, unit, 45), level(true))
+		expect(endo(60)).toBe(45)
+		expect(attrs.snap).toBe(true)
+		expect(attrs.held?.sent).toBe(45)
+		expect(attrs.held?.travel).toBe(0)
+	})
+
+	it('snaps each move from the unsnapped travel: 60, 70, 80 and 90 give 45, 90, 90 and 90', () => {
+		const [snapped, onEndo] = run(move(0), pressOn(60, unit, 45), level(true))
+		expect(onEndo(60)).toBe(45)
+		const [first, firstEndo] = scrub.instrument.transfer(move(10), snapped)
+		expect(firstEndo(45)).toBe(90)
+		const [second, secondEndo] = scrub.instrument.transfer(move(20), first)
+		expect(secondEndo(90)).toBe(90)
+		const [third, thirdEndo] = scrub.instrument.transfer(move(30), second)
+		expect(thirdEndo(90)).toBe(90)
+		expect(third.held?.travel).toBe(30)
+		expect(third.held?.sent).toBe(90)
+	})
+
+	it('gives the unsnapped value back when snapping turns off', () => {
+		const [attrs] = run(move(0), pressOn(60, unit, 45), level(true), move(10), move(20))
+		expect(attrs.held?.sent).toBe(90)
+		const [off, endo] = scrub.instrument.transfer(level(false), attrs)
+		expect(endo(90)).toBe(80)
+		expect(off.snap).toBe(false)
+		expect(off.held?.sent).toBe(80)
+	})
+
+	it('keeps the state of the level across a press and a release', () => {
+		const [held] = run(level(true), move(0), pressOn(60, unit, 45))
+		expect(held.snap).toBe(true)
+		const [, endo] = scrub.instrument.transfer(move(10), held)
+		expect(endo(60)).toBe(90)
+		const [released] = scrub.instrument.transfer({kind: 'release'}, held)
+		expect(released.snap).toBe(true)
+	})
+
+	it('never snaps on a target that offered no multiple at the press', () => {
+		const [attrs, endo] = run(move(0), pressOn(60), level(true))
+		expect(endo(60)).toBe(60)
+		const [, moved] = scrub.instrument.transfer(move(10), attrs)
+		expect(moved(60)).toBe(70)
+	})
+
+	it('ignores a level with another name, during a hold and outside one', () => {
+		const [held] = run(move(0), pressOn(60, unit, 45))
+		const [during, duringEndo] = scrub.instrument.transfer(level(true, 'other'), held)
+		expect(during).toBe(held)
+		expect(duringEndo(60)).toBe(60)
+		const [outside, outsideEndo] = scrub.instrument.transfer(level(true, 'other'), scrub.instrument.attrs)
+		expect(outside).toBe(scrub.instrument.attrs)
+		expect(outsideEndo(60)).toBe(60)
+	})
+
+	it('only sets the flag when snapping turns on outside a hold', () => {
+		const [attrs, endo] = run(level(true))
+		expect(attrs.snap).toBe(true)
+		expect(attrs.held).toBeNull()
+		expect(endo(60)).toBe(60)
+	})
+})
+
 /** Scrub in hand over a held number that starts at `initial`. */
 const inHand = (initial: number) => {
 	const m = createMachine()
@@ -127,6 +193,13 @@ describe('Scrub run by displacementInstrument', () => {
 		expect(target.current()).toBe(10)
 		expect(target.holder()).toBeUndefined()
 		expect(hand.attrs().attrs.held).toBeNull()
+	})
+
+	it('moves a held target at 60 to 45 when the level named snap turns on, on a grid of 45', () => {
+		const {target, feed} = inHand(60)
+		feed(null, move(0))
+		feed('number', pressOn(60, unit, 45), level(true))
+		expect(target.current()).toBe(45)
 	})
 
 	it('ends the hold at the release', () => {

@@ -5,13 +5,16 @@
  * how much of a movement is horizontal, so that a vertical stroke changes the gain without moving the value.
  * The value sent is rounded to the precision the drag shows; what is left over stays in the travel and
  * counts in the next move.
- * The keys that modulate the drag are not read here: the host feeds their gain through the gain input of
- * `displacementInstrument`.
+ * While snapping is on and the target offered a multiple at the press, the value sent is the nearest
+ * multiple of it; the travel stays unsnapped, so turning snapping off gives the unsnapped value back.
+ * The keys that modulate the drag are not read here: the host feeds the gain through the gain input of
+ * `displacementInstrument`, and the snapping through the level input named `snap`.
  */
 import {clampTo, identity} from 'olduvai'
 import type {Chart, Displacement, Pt} from 'olduvai'
 
 import {precisionOf, roundTo, valuePerPixel} from './display'
+import {snapTo} from './domain'
 
 /** The smallest gain vertical movement reaches, as Tweeq's default precision of 4 decimals gives. */
 export const MIN_GESTURE = 1e-4
@@ -24,26 +27,31 @@ export const GESTURE_PER_PIXEL = 0.98
 
 /**
  * The target held since the press. `start` is its value at the press. `travel` is the distance, in
- * pixels of the chart, that the drag has moved the value since the press, before rounding. `sent` is the
- * value the last endo led to from `start`.
+ * pixels of the chart, that the drag has moved the value since the press, before rounding and snapping.
+ * `sent` is the value the last endo led to from `start`. `grid` is the multiple the target offered at the
+ * press for snapping, or null if it offered none.
  */
 export interface ScrubHeld {
 	readonly chart: Chart<number>
 	readonly start: number
 	readonly travel: number
 	readonly sent: number
+	readonly grid: number | null
 }
 
 /**
  * The state of Scrub. `p` is the pointer. `gesture` is the gain set by vertical movement. `direction` is
  * the running average of the direction of movement, with both components positive and a length of 1.
  * `weight`, from 0 to 1, is how horizontal that direction is: the share of a movement that moves the value.
+ * `snap` is whether the values sent are snapped to the held target's grid. It is the state of the level
+ * named `snap`, so a press and a release leave it as it is.
  */
 export interface ScrubAttrs {
 	readonly p: Pt
 	readonly gesture: number
 	readonly direction: Pt
 	readonly weight: number
+	readonly snap: boolean
 	readonly held: ScrubHeld | null
 }
 
@@ -69,7 +77,30 @@ const bounded = (chart: Chart<number>): boolean =>
 export const scrubPrecision = (held: ScrubHeld, gesture: number): number =>
 	Math.max(precisionOf(valuePerPixel(held.chart, held.start)), precisionOf(gesture))
 
-const INITIAL: ScrubAttrs = {p: {x: 0, y: 0}, gesture: 1, direction: UNIT_X, weight: 1, held: null}
+/** The grid the values sent are snapped to: the held target's, while snapping is on; otherwise null. */
+const gridOf = (held: ScrubHeld, snap: boolean): number | null => (snap ? held.grid : null)
+
+/**
+ * The number of decimals of the values sent: the drag's precision, and while snapping, enough decimals
+ * to write a multiple of the grid.
+ */
+const sentPrecision = (held: ScrubHeld, gesture: number, grid: number | null): number =>
+	Math.max(scrubPrecision(held, gesture), grid === null ? 0 : precisionOf(grid))
+
+/** The value that `travel` leads to from the press: rounded to `digits`, snapped to `grid`, and clamped. */
+const valueAt = (held: ScrubHeld, travel: number, digits: number, grid: number | null): number => {
+	const exact = held.chart.fromPixel(held.chart.toPixel(held.start) + travel)
+	const rounded = roundTo(exact, digits)
+	return clampTo(held.chart, grid === null ? rounded : snapTo(rounded, grid))
+}
+
+/** The endo that moves the target from the value last sent to `next`. */
+const moveTo = (held: ScrubHeld, next: number, digits: number) => {
+	const by = next - held.sent
+	return (v: number) => roundTo(v + by, digits)
+}
+
+const INITIAL: ScrubAttrs = {p: {x: 0, y: 0}, gesture: 1, direction: UNIT_X, weight: 1, snap: false, held: null}
 
 export const scrub: Displacement<ScrubAttrs> = {
 	name: 'scrub',
@@ -80,11 +111,28 @@ export const scrub: Displacement<ScrubAttrs> = {
 			switch (input.kind) {
 				case 'press': {
 					const {target} = input
-					const held = target && {chart: target.chart, start: target.value, travel: 0, sent: target.value}
+					const held = target && {
+						chart: target.chart,
+						start: target.value,
+						travel: 0,
+						sent: target.value,
+						grid: target.snap ?? null,
+					}
 					return [{...attrs, gesture: 1, direction: UNIT_X, weight: 1, held}, identity]
 				}
 				case 'release':
 					return [{...attrs, gesture: 1, held: null}, identity]
+				case 'level': {
+					if (input.name !== 'snap') return [attrs, identity]
+					const {held} = attrs
+					const nextAttrs: ScrubAttrs = {...attrs, snap: input.on}
+					if (held === null) return [nextAttrs, identity]
+					const grid = gridOf(held, input.on)
+					const digits = sentPrecision(held, attrs.gesture, grid)
+					const next = valueAt(held, held.travel, digits, grid)
+					if (next === held.sent) return [nextAttrs, identity]
+					return [{...nextAttrs, held: {...held, sent: next}}, moveTo(held, next, digits)]
+				}
 				case 'modifier':
 				case 'frame':
 					return [attrs, identity]
@@ -98,18 +146,24 @@ export const scrub: Displacement<ScrubAttrs> = {
 			const direction = averaged(attrs.direction, d)
 			const weight = smoothstep(0.4, 0.6, direction.x)
 			const travel = held.travel + d.x * attrs.gesture * weight
-			const digits = scrubPrecision(held, attrs.gesture)
-			const exact = held.chart.fromPixel(held.chart.toPixel(held.start) + travel)
-			const next = clampTo(held.chart, roundTo(exact, digits))
+			const grid = gridOf(held, attrs.snap)
+			const digits = sentPrecision(held, attrs.gesture, grid)
+			const next = valueAt(held, travel, digits, grid)
 
 			const highest = bounded(held.chart) ? MAX_GESTURE_BOUNDED : MAX_GESTURE_OPEN
 			const steered = attrs.gesture * GESTURE_PER_PIXEL ** d.y
 			const gesture = Math.min(highest, Math.max(MIN_GESTURE, steered + (attrs.gesture - steered) * weight))
 
-			const nextAttrs: ScrubAttrs = {p: input.p, gesture, direction, weight, held: {...held, travel, sent: next}}
+			const nextAttrs: ScrubAttrs = {
+				...attrs,
+				p: input.p,
+				gesture,
+				direction,
+				weight,
+				held: {...held, travel, sent: next},
+			}
 			if (next === held.sent) return [nextAttrs, identity]
-			const by = next - held.sent
-			return [nextAttrs, (v: number) => roundTo(v + by, digits)]
+			return [nextAttrs, moveTo(held, next, digits)]
 		},
 	},
 	gain: attrs => attrs.gesture,
