@@ -1,18 +1,15 @@
 <script lang="ts">
 	import {
-		buildTheme,
 		DEFAULT_ACCENT_COLOR,
 		DEFAULT_GRAY_COLOR,
-		defaultBackgroundColor,
-		seedsOfSettings,
 		InputAngle,
 		InputColorPad,
 		InputNumber,
 		SelectionMarks,
 		Theme,
-		themeVariables,
 	} from '../src/lib'
 
+	let colorMode = $state<'light' | 'dark'>('light')
 	let accentColor = $state(DEFAULT_ACCENT_COLOR)
 
 	let ranged = $state(50)
@@ -25,24 +22,18 @@
 	let opaque = $state('#e5252a')
 	let grayColor = $state(DEFAULT_GRAY_COLOR)
 
-	// The color variables are the same in both modes; only their values differ.
-	const colorNames = Object.keys(
-		themeVariables(
-			buildTheme(
-				seedsOfSettings({
-					colorMode: 'light',
-					accentColor: DEFAULT_ACCENT_COLOR,
-					grayColor: DEFAULT_GRAY_COLOR,
-					backgroundColor: defaultBackgroundColor('light'),
-				})
-			)
-		)
-	).filter(name => name.startsWith('--tq-color-'))
 </script>
 
 <main>
 	<section class="props">
 		<h1>Theme</h1>
+		<label>
+			<code>colorMode</code>
+			<select bind:value={colorMode}>
+				<option value="light">light</option>
+				<option value="dark">dark</option>
+			</select>
+		</label>
 		<label>
 			<code>accentColor</code>
 			<input type="color" bind:value={accentColor} />
@@ -55,7 +46,7 @@
 		</label>
 	</section>
 
-	<Theme {accentColor} {grayColor}>
+	<Theme {colorMode} {accentColor} {grayColor}>
 		<section class="numbers">
 			<h2>InputNumber</h2>
 			<div class="row" data-demo="ranged">
@@ -126,23 +117,6 @@
 		</section>
 	</Theme>
 
-	<div class="modes">
-		{#each ['light', 'dark'] as const as colorMode (colorMode)}
-			<Theme {colorMode} {accentColor} {grayColor}>
-				<section class="mode">
-					<h2><code>colorMode="{colorMode}"</code></h2>
-					<ul>
-						{#each colorNames as name (name)}
-							<li>
-								<span class="swatch" style:background="var({name})"></span>
-								<code>{name}</code>
-							</li>
-						{/each}
-					</ul>
-				</section>
-			</Theme>
-		{/each}
-	</div>
 </main>
 
 <style>
@@ -218,46 +192,4 @@
 		color: var(--tq-color-text-mute);
 	}
 
-	.modes {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-		gap: 16px;
-	}
-
-	.mode {
-		padding: var(--tq-pane-padding);
-		border-radius: var(--tq-radius-pane);
-		background: var(--tq-color-background);
-		color: var(--tq-color-text);
-		font-family: var(--tq-font-ui);
-		box-shadow: var(--tq-shadow-pane);
-	}
-
-	.mode h2 {
-		margin: 0 0 var(--tq-gap-control);
-		font-size: 14px;
-	}
-
-	ul {
-		display: grid;
-		gap: var(--tq-gap-group);
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-
-	li {
-		display: flex;
-		gap: var(--tq-gap-related);
-		align-items: center;
-		font-size: 12px;
-	}
-
-	.swatch {
-		inline-size: var(--tq-input-height);
-		block-size: var(--tq-input-height);
-		border: 1px solid var(--tq-color-border);
-		border-radius: var(--tq-radius-input);
-		flex: none;
-	}
 </style>
