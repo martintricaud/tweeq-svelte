@@ -1,7 +1,6 @@
 {
   "name": "tweeq-svelte",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "A Svelte 5 port of Tweeq, parameter-tuning widgets for creative tools, with its interaction layer on olduvai",
   "license": "MIT",
   "author": "Martin Tricaud",
@@ -10,6 +9,16 @@
     "url": "git+https://github.com/martintricaud/tweeq-svelte.git"
   },
   "homepage": "https://github.com/martintricaud/tweeq-svelte#readme",
+  "keywords": [
+    "svelte",
+    "ui",
+    "components",
+    "design-tools",
+    "slider",
+    "color-picker",
+    "instrumental-interaction",
+    "tweeq"
+  ],
   "type": "module",
   "packageManager": "pnpm@11.1.1",
   "files": [

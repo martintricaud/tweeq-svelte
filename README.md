@@ -6,7 +6,7 @@ The visuals and the theme follow the original. The interaction layer does not: e
 
 ## Install
 
-The package is not yet published on npm. Once it is, it will be installed with:
+The package is published on npm and is installed with:
 
 ```sh
 pnpm add tweeq-svelte
