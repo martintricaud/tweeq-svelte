@@ -30,9 +30,8 @@
   ],
   "scripts": {
     "dev": "vite",
-    "build": "svelte-package",
+    "build": "svelte-package && publint",
     "build:demo": "vite build --base=/tweeq-svelte/ --outDir=../demo-dist --emptyOutDir",
-    "lint:package": "publint",
     "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.node.json",
     "test": "vitest run"
   },
@@ -44,7 +43,7 @@
     "bezier-easing": "^2.1.0",
     "colorjs.io": "^0.5.0",
     "linearly": "^0.39.0",
-    "olduvai": "link:../olduvai"
+    "olduvai": "^0.2.0"
   },
   "devDependencies": {
     "@sveltejs/package": "^4.0.1",
