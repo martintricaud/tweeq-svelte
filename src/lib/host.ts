@@ -20,14 +20,19 @@
  * (`./angle/absolute`), which points the angle at the pointer; a press anywhere else on the angle's
  * places picks Scrub, as on any number. The dial registers its geometry with `registerDial`.
  *
- * The channels of a color are number elements too: the swatch of an InputColorPad shows the hue, and
- * each slider of its picker shows one channel. The 2D pad of the picker is not a number: every pad is
- * an element of one olduvai container whose elements have a position, `(s, v)`, and olduvai's
- * `displacementOnPlane`, run with `displace` by `host.displacement`, moves it. A pad registers itself
- * with `registerPad`. The swatch registers a second element of that container, at the same `(s, v)`,
- * and names it as its `plane`: a press on the swatch goes to that element unless Shift is down.
+ * The hue and alpha sliders of a color picker are number elements too. The 2D pad of the picker is not
+ * a number: every pad is an element of one olduvai container whose elements have a position, `(s, v)`,
+ * and olduvai's `displacementOnPlane`, run with `displace` by `host.displacement`, moves it. A pad
+ * registers itself with `registerPad`.
+ *
+ * The swatch of an InputColorPad registers itself with `registerSwatch`. Its color is a constrained
+ * substrate (`colorSubstrate`), and the swatch has an instrument of its own, olduvai's `displaceValues`
+ * over the four channels, picked up at the registration. The pointer's x and y feed the instrument's
+ * ports through the router, and the swatch's routing rules change which port x feeds while Shift or Alt
+ * is down, during a drag as well as before it.
  */
 import {
+	axis,
 	booleanType,
 	correspondence,
 	createHost,
@@ -35,12 +40,16 @@ import {
 	displace,
 	displacementGrip,
 	displacementInstrument,
+	displaceValues,
 	endoType,
 	from,
 	fromKeyboard,
+	fromPointer,
 	gripType,
 	heldPerformer,
+	inputsOf,
 	nearest,
+	openValuePorts,
 	or,
 	pickUp,
 	pointRegion,
@@ -49,6 +58,7 @@ import {
 	selectionGrip,
 	signature,
 	sum,
+	valuesGrip,
 } from 'olduvai'
 import type {
 	ContainerInput,
@@ -61,14 +71,26 @@ import type {
 	Rect,
 	Signature,
 	Source,
+	ValuesControl,
 	View,
 } from 'olduvai'
 import {type Readable, writable} from 'svelte/store'
 
 import {absolute} from './angle/absolute'
 import type {AbsoluteAttrs, AbsoluteInput} from './angle/absolute'
-import {padAt, padMoved, padPlaced, padPosition} from './color/hsva'
-import type {PadSource} from './color/hsva'
+import {
+	CHANNELS,
+	colorSubstrate,
+	drivenChannels,
+	padAt,
+	padMoved,
+	padPlaced,
+	padPosition,
+	routeSwatch,
+	swatchDomains,
+	swatchRouting,
+} from './color/hsva'
+import type {Channel, ColorRecord, PadSource, SwatchSources} from './color/hsva'
 import {snapTo} from './number/domain'
 import {jump} from './number/jump'
 import type {JumpInput} from './number/jump'
@@ -131,13 +153,6 @@ export interface NumberElement {
 	 * the press then counts as a click, which takes back the jump and calls `focusText`.
 	 */
 	clickSets?(): boolean
-	/**
-	 * The element of the pad container that this element also shows, registered with `registerPad`, as
-	 * a swatch shows its color's `(s, v)`. A press on this element moves that one on the plane, unless
-	 * Shift is down at the press, which leaves the press to Scrub. On such an element Shift picks the
-	 * target and does not multiply the speed. A press without travel still calls `focusText`.
-	 */
-	plane?(): string
 }
 
 /**
@@ -204,7 +219,6 @@ const levels = {
 	control: false,
 	angleSnap: false,
 	angleSnapShift: false,
-	hue: false,
 }
 
 const chosen = writable<ReadonlySet<string>>(new Set())
@@ -253,12 +267,8 @@ type Group = {
 
 let group: Group | null = null
 
-/**
- * The gain the levels give to a drag on `element`: 0.1 with Alt, its `snap` with Shift, unless the
- * element has a plane, on which Shift picks the target instead.
- */
-const gainOf = (element: NumberElement): number =>
-	keyFactor(element.plane === undefined ? levels : {...levels, faster: false}, element.snap())
+/** The gain the levels give to a drag on `element`: 0.1 with Alt, its `snap` with Shift. */
+const gainOf = (element: NumberElement): number => keyFactor(levels, element.snap())
 
 /** Gives the command of an instrument to the element `id`. A value Scrub sends is snapped while Q is down. */
 const performOn =
@@ -326,17 +336,34 @@ export const selectionMarks = (names: ReadonlySet<string>): readonly {readonly i
 		return rect === undefined ? [] : [{id, rect}]
 	})
 
-const lockPointer = (current: Hold, element: NumberElement): void => {
-	const root = element.root()
-	if (root === undefined || !root.isConnected) return
+/** Asks for the pointer to be locked to `root`. False when the browser cannot be asked. */
+const requestLock = (root: Element | undefined): boolean => {
+	if (root === undefined || !root.isConnected) return false
 	try {
 		const asked: unknown = root.requestPointerLock()
 		// The grant is asynchronous; a refusal (no focus, a lock exited moments ago) leaves the drag unlocked.
 		if (asked instanceof Promise) asked.catch(() => {})
-		current.locked = true
+		return true
 	} catch {
 		// Pointer lock is not available here: the drag goes on without it.
+		return false
 	}
+}
+
+const lockPointer = (current: Hold, element: NumberElement): void => {
+	if (requestLock(element.root())) current.locked = true
+}
+
+/**
+ * Gives `root` the focus when the document has none. A press whose default is prevented gives the
+ * document no focus. Safari then sends the keys that follow to whatever had it, such as the address
+ * bar, so the modifiers never reach the keyboard adapter on window. A focus from a press draws no ring.
+ */
+const focusOnPress = (root: HTMLElement | undefined): void => {
+	if (document.activeElement !== null && document.activeElement !== document.body) return
+	if (root === undefined) return
+	if (!root.hasAttribute('tabindex')) root.tabIndex = -1
+	root.focus({preventScroll: true})
 }
 
 /** Whether a press on `element` can select it. */
@@ -354,6 +381,8 @@ type Hosting = {
 	}[]
 	/** Takes an element out of the selection. */
 	readonly forget: (id: string) => void
+	/** The levels of the keys that the swatches' routing rules watch. */
+	readonly swatchLevels: SwatchSources['levels']
 }
 
 let hosting: Hosting | undefined
@@ -434,10 +463,6 @@ const startHosting = (): Hosting => {
 		levels.angleSnapShift = down
 		angleSnap()
 	})
-	// Which of its two elements a press on a swatch goes to: the hue while it is on, the plane otherwise.
-	wire('color:hue', LEVEL, keyboard.keys.Shift.level, down => {
-		levels.hue = down
-	})
 	wire('select:extend', LEVEL, keyboard.keys.Shift.level, down => {
 		levels.extend = down
 	})
@@ -475,7 +500,7 @@ const startHosting = (): Hosting => {
 	// Escape aborts the press in progress, on a number or on a pad, which keeps the selection; without
 	// one, it clears the selection, unless it is for a popover to close.
 	const escape = (): void => {
-		if (abortPad?.() === true) return
+		if (abortSwatch() || abortPad?.() === true) return
 		if (hold === null) {
 			if (document.querySelector('[popover="auto"]:popover-open') === null) clearSelection()
 			return
@@ -509,26 +534,8 @@ const startHosting = (): Hosting => {
 		// a field that had it loses it, unless it is the one pressed.
 		const active = document.activeElement
 		if (active instanceof HTMLElement && element.root()?.contains(active) !== true) active.blur()
-		// A press whose default is prevented gives the document no focus. Safari then sends the keys that
-		// follow to whatever had it, such as the address bar, so the modifiers never reach the keyboard
-		// adapter on window. The pressed element takes the focus itself; a focus from a press draws no ring.
-		if (document.activeElement === null || document.activeElement === document.body) {
-			const root = element.root()
-			if (root instanceof HTMLElement) {
-				if (!root.hasAttribute('tabindex')) root.tabIndex = -1
-				root.focus({preventScroll: true})
-			}
-		}
+		focusOnPress(element.root())
 		const modified = levels.extend || levels.meta || levels.control
-		// The press-time form of a rerouting rule that olduvai does not express yet: the level of the
-		// `color:hue` port at the press picks which of the two elements the press goes to, and the choice
-		// holds until the release. A rule that rerouted the drag whenever the level changed would replace it.
-		const plane = element.plane?.()
-		const click = modified ? undefined : (): void => element.focusText()
-		if (plane !== undefined && !levels.hue && pressPlane?.(plane, {x, y}, click) === true) {
-			group = null
-			return
-		}
 		const before = element.read()
 		// Select has taken the press already: the pressed element may now be selected along with others.
 		const names = selection.chosen()
@@ -655,7 +662,7 @@ const startHosting = (): Hosting => {
 	window.addEventListener('pointermove', onPointerMove, {capture: true})
 	// A lock granted after the release must not outlive it.
 	document.addEventListener('pointerlockchange', () => {
-		if (hold === null) unlockPointer()
+		if (hold === null && swatchHold === null) unlockPointer()
 	})
 
 	const accepts = (hit: Hit): boolean => {
@@ -682,6 +689,7 @@ const startHosting = (): Hosting => {
 	return {
 		hands,
 		forget: id => selectInputs.push({kind: 'forget', element: id}),
+		swatchLevels: {Shift: keyboard.keys.Shift.level, Alt: keyboard.keys.Alt.level},
 	}
 }
 
@@ -710,11 +718,8 @@ export const PAD_CONTAINER = 'tq-color-pad'
 
 const pads = new Map<string, PadSource>()
 
-/**
- * The press in progress on a pad element: the element, its position before the press, whether a move
- * has reached it since, and what a press without travel does, if anything (a swatch's click).
- */
-let padHold: {readonly id: string; readonly before: Pt; moved: boolean; readonly click?: () => void} | null = null
+/** The press in progress on a pad element: the element, and its position before the press. */
+let padHold: {readonly id: string; readonly before: Pt} | null = null
 
 const padHeldBy = writable<string | null>(null)
 
@@ -723,12 +728,6 @@ export const padHeld: Readable<string | null> = {subscribe: padHeldBy.subscribe}
 
 /** Puts the held pad back where it was before the press and ends the hold; false when no pad is held. */
 let abortPad: (() => boolean) | undefined
-
-/**
- * Gives Displace a press on the pad element `id` at `p`, made on another element that shows it.
- * `click` is called at a release that no move preceded. False when the element cannot take the press.
- */
-let pressPlane: ((id: string, p: Pt, click: (() => void) | undefined) => boolean) | undefined
 
 const letPadGo = (): void => {
 	padHold = null
@@ -751,16 +750,9 @@ const padView: View = {
  * puts the element back itself, then feeds Displace a release.
  */
 const startPadHosting = (): void => {
-	const placed = padPlaced(id => pads.get(id))
 	host.registerPlaced(
 		PAD_CONTAINER,
-		{
-			...placed,
-			move: (id, to) => {
-				if (padHold?.id === id) padHold.moved = true
-				placed.move(id, to)
-			},
-		},
+		padPlaced(id => pads.get(id)),
 		true
 	)
 	host.registerView(padView)
@@ -780,45 +772,13 @@ const startPadHosting = (): void => {
 		const rect = pad?.rect()
 		if (id === undefined || pad === undefined || rect === undefined) return
 		const color = pad.read()
-		padHold = {id, before: padPosition(color), moved: false}
+		padHold = {id, before: padPosition(color)}
 		padHeldBy.set(id)
 		if (target === root) pad.write(padAt(color, rect, {x: event.clientX, y: event.clientY}))
 	}
 	window.addEventListener('pointerdown', onPointerDown, {capture: true})
-	// A release that no move preceded is a click, for an element that shows a pad element and has one.
-	window.addEventListener(
-		'pointerup',
-		() => {
-			const held = padHold
-			letPadGo()
-			if (held !== null && !held.moved) held.click?.()
-		},
-		{capture: true}
-	)
+	window.addEventListener('pointerup', letPadGo, {capture: true})
 	planar.attach(window)
-
-	// A press routed here lands on the node of another element, so the listeners of `attach` have given
-	// Displace a press on no element. This listener, added after them, gives it the routed press.
-	let routed: {readonly id: string; readonly p: Pt} | null = null
-	pressPlane = (id, p, click) => {
-		const pad = pads.get(id)
-		if (pad === undefined || pad.rect() === undefined || host.claimed(PAD_CONTAINER)) return false
-		padHold = {id, before: padPosition(pad.read()), moved: false, click}
-		padHeldBy.set(id)
-		routed = {id, p}
-		return true
-	}
-	window.addEventListener(
-		'pointerdown',
-		() => {
-			const press = routed
-			routed = null
-			if (press === null) return
-			const hit: Hit = {container: PAD_CONTAINER, kinds: [], element: press.id, place: {...press.p, index: undefined}}
-			planar.input({kind: 'down', hit, x: press.p.x, y: press.p.y})
-		},
-		{capture: true}
-	)
 
 	abortPad = () => {
 		const held = padHold
@@ -838,8 +798,7 @@ let padHosting = false
  * Registers the pad `id`, and starts the hosting of the pads on the first call. Returns the function
  * that removes the pad. The pad's root carries `data-container` set to `PAD_CONTAINER` and
  * `data-element` set to `id`; a press on the root itself, outside the pad's handle, first puts the
- * handle under the pointer. An element that is not a pad but shows one, as a swatch does, registers it
- * here too and names `id` as its `plane`; its presses reach the pad element through the number hosting.
+ * handle under the pointer.
  */
 export const registerPad = (id: string, pad: PadSource): (() => void) => {
 	// The keys reach the pads through the hosting of the numbers: Escape is wired there.
@@ -852,5 +811,216 @@ export const registerPad = (id: string, pad: PadSource): (() => void) => {
 	return () => {
 		if (padHold?.id === id) letPadGo()
 		if (pads.get(id) === pad) pads.delete(id)
+	}
+}
+
+/** The container every swatch declares with `data-container`; each swatch is an element of it. */
+export const SWATCH_CONTAINER = 'tq-color-swatch'
+
+/**
+ * What a swatch tells the host about itself. `read` and `write` are the record of its color, which the
+ * color substrate follows both ways. `alpha` is whether the alpha can be changed. `click` is called
+ * at a release that no movement of the color preceded.
+ */
+export interface SwatchElement extends ColorRecord {
+	root(): HTMLElement | undefined
+	alpha(): boolean
+	disabled(): boolean
+	click(): void
+}
+
+/** What `registerSwatch` returns: `changed` tells the host that the record changed, `remove` removes the swatch. */
+export interface SwatchRegistration {
+	readonly changed: () => void
+	readonly remove: () => void
+}
+
+/**
+ * The press in progress on a swatch, which its overlay draws. `moved` becomes true at the first
+ * change of the color; before it, the press may still be a click. `channels` are the channels whose
+ * ports the routing table feeds now, in the order h, s, v, a.
+ */
+export interface SwatchDrag {
+	readonly id: string
+	readonly moved: boolean
+	readonly channels: readonly Channel[]
+}
+
+const swatchDragged = writable<SwatchDrag | null>(null)
+
+/** The press in progress on a swatch; null outside such a press. */
+export const swatchDrag: Readable<SwatchDrag | null> = {subscribe: swatchDragged.subscribe}
+
+type SwatchEntry = {
+	readonly element: SwatchElement
+	readonly color: ReturnType<typeof colorSubstrate>
+	readonly ports: ReturnType<typeof openValuePorts<Channel>>['ports']
+	readonly controls: {push(control: ValuesControl): void}
+}
+
+const swatches = new Map<string, SwatchEntry>()
+
+/** The swatch a press holds, and whether the color has changed since the press. */
+let swatchHold: {readonly id: string; moved: boolean} | null = null
+
+/** Publishes the press in progress on a swatch, with the channels the routing table feeds now. */
+const showSwatchDrag = (): void => {
+	const held = swatchHold
+	const entry = held === null ? undefined : swatches.get(held.id)
+	swatchDragged.set(
+		held === null || entry === undefined
+			? null
+			: {id: held.id, moved: held.moved, channels: drivenChannels(router.bindings(), entry.ports)}
+	)
+}
+
+/** Ends the press on a swatch: a release ends the hold, an abort puts the color back first. */
+const letSwatchGo = (kind: 'release' | 'abort'): SwatchEntry | undefined => {
+	const held = swatchHold
+	if (held === null) return undefined
+	swatchHold = null
+	const entry = swatches.get(held.id)
+	entry?.controls.push({kind})
+	unlockPointer()
+	showSwatchDrag()
+	return entry
+}
+
+/** Cancels the press on a swatch; false when no swatch is held. */
+const abortSwatch = (): boolean => {
+	if (swatchHold === null) return false
+	letSwatchGo('abort')
+	return true
+}
+
+/** The view of the swatches: each swatch shows its one element over the whole of its place. */
+const swatchView: View = {
+	name: SWATCH_CONTAINER,
+	rect: () => ({left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight}),
+	graph: () =>
+		[...document.querySelectorAll<HTMLElement>(`[data-container="${SWATCH_CONTAINER}"][data-element]`)].map(
+			shown => [shown.dataset.element ?? '', shown.getBoundingClientRect()] as const
+		),
+}
+
+/**
+ * Sets up, once, what every swatch shares: the pointer's movement, read by olduvai's pointer adapter,
+ * as the two scalar sources of its axes; the presses and releases on the swatches; and the keys'
+ * levels, from the hosting of the numbers.
+ *
+ * During a press on a swatch, `accepts` refuses the pointer's events, so that the pointermoves reach
+ * the pointer adapter, which listens on window after the capture phase. The release still reaches the
+ * listener, as an input with no hit.
+ */
+const startSwatchHosting = (levels: SwatchSources['levels']): SwatchSources => {
+	const pointer = fromPointer(machine, window)
+	const axes = [axis(machine, pointer.movement, 0), axis(machine, pointer.movement, 1)] as const
+
+	let primary = true
+	window.addEventListener(
+		'pointerdown',
+		event => {
+			primary = event.button === 0 && event.isPrimary
+		},
+		{capture: true}
+	)
+
+	const accepts = (hit: Hit): boolean => {
+		const entry = hit.element === undefined ? undefined : swatches.get(hit.element)
+		return (
+			primary &&
+			swatchHold === null &&
+			hit.container === SWATCH_CONTAINER &&
+			entry !== undefined &&
+			!entry.element.disabled() &&
+			!host.claimed(SWATCH_CONTAINER)
+		)
+	}
+
+	const press = (id: string): void => {
+		const entry = swatches.get(id)
+		if (entry === undefined) return
+		const {element, color} = entry
+		const active = document.activeElement
+		if (active instanceof HTMLElement && element.root()?.contains(active) !== true) active.blur()
+		focusOnPress(element.root())
+		color.follow()
+		swatchHold = {id, moved: false}
+		entry.controls.push({kind: 'press', to: color.group, values: color.substrate.current()})
+		showSwatchDrag()
+	}
+
+	host.listen(
+		window,
+		(input: ContainerInput) => {
+			if (input.kind === 'down' && input.hit?.container === SWATCH_CONTAINER && input.hit.element !== undefined)
+				press(input.hit.element)
+			if (input.kind !== 'up' || swatchHold === null) return
+			const moved = swatchHold.moved
+			const entry = letSwatchGo('release')
+			if (!moved) entry?.element.click()
+		},
+		{accepts, capture: true}
+	)
+	host.registerView(swatchView)
+
+	// A rule that turns on or off during a press changes the channels the overlay shows.
+	machine.output(router.changes(), () => {
+		if (swatchHold !== null) showSwatchDrag()
+	})
+
+	return {axes, levels}
+}
+
+let swatchSources: SwatchSources | undefined
+
+/**
+ * Registers the swatch `id`, and starts the hosting of the swatches on the first call. The swatch's
+ * root carries `data-container` set to `SWATCH_CONTAINER` and `data-element` set to `id`.
+ *
+ * The registration is the pick-up of the swatch's instrument, `displaceValues` over h, s, v and a,
+ * named `tq-swatch:{id}`: it opens the instrument's ports, binds the pointer's x to `s` and y to `v`,
+ * and declares the rules of `swatchRouting`. They are declared now and not at the press, because the
+ * router takes a key that no rule watched before as up until it changes: Shift held before the press
+ * then turns the hue from the first pixel. A press holds the group of the swatch's color substrate,
+ * from the press to the release, whatever the rules do in between. The pointer is locked from the
+ * first change of the color to the release, whichever channel the drag is on.
+ */
+export const registerSwatch = (id: string, element: SwatchElement): SwatchRegistration => {
+	hosting ??= startHosting()
+	swatchSources ??= startSwatchHosting(hosting.swatchLevels)
+	const name = `tq-swatch:${id}`
+	const color = colorSubstrate(machine, router, `tq-color:${id}`, element)
+	const {ports, close} = openValuePorts(router, name, CHANNELS)
+	const unroute = routeSwatch(router, ports, swatchSources, swatchRouting(element.alpha()))
+	const controls = machine.pushChannel<ValuesControl>(`${name}:controls`)
+	const hand = pickUp(
+		machine,
+		name,
+		displaceValues(CHANNELS, swatchDomains()),
+		valuesGrip(CHANNELS),
+		inputsOf(machine, ports, from(machine, controls)),
+		Object.values(color.substrate.targets)
+	)
+	const unwatch = machine.output(hand.attrsStream(), state => {
+		const held = swatchHold
+		if (held?.id !== id || held.moved || state.moved.length === 0) return
+		held.moved = true
+		requestLock(element.root())
+		showSwatchDrag()
+	})
+	swatches.set(id, {element, color, ports, controls})
+	return {
+		changed: color.follow,
+		remove: () => {
+			if (swatchHold?.id === id) letSwatchGo('abort')
+			swatches.delete(id)
+			unwatch()
+			hand.drop()
+			unroute()
+			close()
+			controls.close()
+			color.dispose()
+		},
 	}
 }

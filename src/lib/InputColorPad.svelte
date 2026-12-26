@@ -2,30 +2,20 @@
 	/**
 	 * A color swatch with a picker, ported from Tweeq's InputColorPad. The color is bound as a CSS
 	 * string with `bind:value`; inside, it is an HSVA record, which the swatch and every part of the
-	 * picker are bound to both ways. The swatch declares itself to the host as two elements: a number
-	 * element that shows the hue, and an element of the pad container at `(s, v)`, as the picker's pad
-	 * is. A drag moves the saturation along x and the value along y through Displace; with Shift down at
-	 * the press, Scrub turns the hue instead. A press without travel opens or closes the picker. The
-	 * swatch takes no part in the selection.
+	 * picker are bound to both ways. The swatch registers itself with the host as a swatch, whose color
+	 * substrate follows the record both ways. A drag moves the saturation along x and the value along y;
+	 * while Shift is down, x turns the hue instead, and with the alpha shown, while Alt is down, x changes
+	 * the alpha. A press without travel opens or closes the picker. The swatch takes no part in the
+	 * selection.
 	 */
-	import {cyclicReals} from 'olduvai'
-	import type {Rect} from 'olduvai'
 	import {untrack} from 'svelte'
 
-	import {BLACK, hsvaFromCss, hsvaToHex, padRectAt, withChannel} from './color/hsva'
-	import type {HSVA} from './color/hsva'
+	import {BLACK, hsvaFromCss, hsvaToHex, padRectAt, SWATCH_TRACK} from './color/hsva'
+	import type {Channel, HSVA} from './color/hsva'
 	import {padBackground} from './color/pad'
-	import {
-		NUMBER_CONTAINER,
-		PAD_CONTAINER,
-		numberTarget,
-		padHeld,
-		registerNumber,
-		registerPad,
-		scrubbing,
-	} from './host'
+	import {registerSwatch, SWATCH_CONTAINER, swatchDrag} from './host'
+	import type {SwatchRegistration} from './host'
 	import InputColorPicker from './InputColorPicker.svelte'
-	import {keyIncrement} from './number/step'
 	import Popover from './Popover.svelte'
 	import TweakOverlay from './TweakOverlay.svelte'
 
@@ -40,14 +30,8 @@
 
 	const id = $props.id()
 
-	/**
-	 * The pixels of drag on the swatch that make one turn of the hue, or the whole range of the
-	 * saturation or the value: the width of Tweeq's popup.
-	 */
-	const TURN = 240
-	const HUE = cyclicReals(360, TURN)
-	/** The multiple Q snaps the hue to during a drag on the swatch, and the factor of Shift. */
-	const HUE_SNAP = 15
+	/** The size of the overlay's pad and ring: the pixels of drag that cover a channel's range. */
+	const TURN = SWATCH_TRACK
 
 	let hsva = $state<HSVA>(BLACK)
 	/** The string this widget last wrote to `value`; a different one comes from outside. */
@@ -102,24 +86,43 @@
 		setTimeout(show, 300)
 	}
 
-	$effect(() =>
-		registerNumber(id, {
-			root: () => button,
-			domain: () => HUE,
-			read: () => hsva.h,
-			write: h => setColor(withChannel(hsva, 'h', h)),
-			bar: () => false,
-			jumps: () => false,
-			focused: () => false,
-			disabled: () => disabled,
-			snap: () => HUE_SNAP,
-			increment: () => keyIncrement({}),
-			focusText: toggle,
-			commitText: () => {},
-			selectable: () => false,
-			plane: () => id,
-		})
-	)
+	let registered: SwatchRegistration | undefined
+
+	// The swatch registers again when `alpha` changes, since its routing has a rule for Alt only with it.
+	$effect(() => {
+		const withAlpha = alpha
+		const swatch = untrack(() =>
+			registerSwatch(id, {
+				root: () => button,
+				read: () => hsva,
+				write: setColor,
+				alpha: () => withAlpha,
+				disabled: () => disabled,
+				click: toggle,
+			})
+		)
+		registered = swatch
+		return () => {
+			registered = undefined
+			swatch.remove()
+		}
+	})
+
+	// The picker and a string from outside change the record; the color substrate follows it.
+	$effect(() => {
+		void hsva
+		untrack(() => registered?.changed())
+	})
+
+	const drag = $derived($swatchDrag?.id === id ? $swatchDrag : null)
+	// A press that has not changed the color yet may still be a click: the overlay waits for the first change.
+	const tweaking = $derived(drag?.moved === true)
+	const channels = $derived<readonly Channel[]>(drag?.channels ?? [])
+
+	// A drag closes the picker, as in Tweeq.
+	$effect(() => {
+		if (tweaking) open = false
+	})
 
 	/** The centre of the swatch in client pixels. */
 	const centre = (): {x: number; y: number} | undefined => {
@@ -127,56 +130,22 @@
 		return rect && {x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2}
 	}
 
-	/** The place of a pad TURN pixels square on which the color lies at the centre of the swatch. */
-	const planeRect = (): Rect | undefined => {
-		const at = centre()
-		return at && padRectAt(hsva, at, TURN)
-	}
-
-	// The element at `(s, v)`. Its charts are those of `planeRect`, read at the press: Displace moves the
-	// saturation and the value by 1/TURN per pixel.
-	$effect(() => registerPad(id, {read: () => hsva, write: setColor, rect: planeRect}))
-
-	const tweaking = $derived($scrubbing.held?.to === numberTarget(id))
-	const planeHeld = $derived($padHeld === id)
-
-	/** During a press on the plane: the place of its charts and the saturation and value at the press. */
-	let atPress = $state<{readonly rect: Rect; readonly s: number; readonly v: number} | null>(null)
-	$effect.pre(() => {
-		const held = planeHeld
-		untrack(() => {
-			const rect = held ? planeRect() : undefined
-			atPress = rect === undefined ? null : {rect, s: hsva.s, v: hsva.v}
-		})
-	})
-	// A press that has not moved the color yet may still be a click: the overlay waits for the first move.
-	const moved = $derived(atPress !== null && (hsva.s !== atPress.s || hsva.v !== atPress.v))
-
-	// A press that has not turned the hue yet may still be a click: the overlay waits for the first turn.
-	let turned = $state(false)
-	$effect(() => {
-		if (!tweaking) turned = false
-		else if ($scrubbing.held?.value !== hsva.h) turned = true
-	})
-
-	/** The channels the drag is on, once it has changed them. */
-	const channels = $derived(turned ? 'h' : moved ? 'sv' : null)
-
-	// A drag closes the picker, as in Tweeq.
-	$effect(() => {
-		if (channels !== null) open = false
-	})
-
 	const center = $derived.by((): readonly [number, number] | null => {
-		const at = channels === null ? undefined : centre()
+		const at = tweaking ? centre() : undefined
 		return at === undefined ? null : [at.x, at.y]
 	})
 
-	// The pad stays where its charts are during a drag on it, so that the handle follows the pointer.
-	// During a drag on the hue, it is placed with the color at the centre of the swatch, as in Tweeq.
-	const pad = $derived(
-		channels === 'sv' ? atPress?.rect : center === null ? undefined : padRectAt(hsva, {x: center[0], y: center[1]}, TURN)
-	)
+	// The pad is placed with the color at the centre of the swatch, so that its handle stays there and
+	// the pad moves under it, as in Tweeq, where the pointer is locked during the drag.
+	const pad = $derived(center === null ? undefined : padRectAt(hsva, {x: center[0], y: center[1]}, TURN))
+
+	/** How the overlay's label names a channel and writes its value. */
+	const LABELS: Readonly<Record<Channel, readonly [string, (color: HSVA) => string]>> = {
+		h: ['Hue', color => `${color.h.toFixed(1)}°`],
+		s: ['Sat', color => `${(color.s * 100).toFixed(1)}%`],
+		v: ['Val', color => `${(color.v * 100).toFixed(1)}%`],
+		a: ['Alpha', color => `${(color.a * 100).toFixed(1)}%`],
+	}
 
 	const opaque = $derived(hsvaToHex({...hsva, a: 1}))
 </script>
@@ -185,12 +154,12 @@
 	<button
 		bind:this={button}
 		type="button"
-		class={['swatch', {open, tweaking: channels !== null}]}
+		class={['swatch', {open, tweaking}]}
 		style:--swatch={hsvaToHex(hsva)}
 		aria-label="Color {hsvaToHex(hsva)}"
 		aria-expanded={open}
 		{disabled}
-		data-container={NUMBER_CONTAINER}
+		data-container={SWATCH_CONTAINER}
 		data-element={id}
 	></button>
 	<Popover bind:open anchor={button}>
@@ -202,35 +171,35 @@
 		<TweakOverlay keepInView={{center, reach: TURN * 0.35}}>
 			{#if pad}
 				<div
-					class={['pad', {active: channels === 'sv'}]}
+					class={['pad', {active: channels.includes('s')}]}
 					style:left="{pad.left}px"
 					style:top="{pad.top}px"
 					style:inline-size="{TURN}px"
 					style:background={padBackground(hsva.h)}
-					data-container={PAD_CONTAINER}
-					data-element={id}
 				>
-					{#if channels === 'sv'}
+					{#if channels.includes('s')}
 						<div class="handle" style:left="{hsva.s * 100}%" style:bottom="{hsva.v * 100}%" style:background={opaque}></div>
 					{/if}
 				</div>
 			{/if}
 			<div
-				class={['wheel', {active: channels === 'h'}]}
+				class={['wheel', {active: channels.includes('h')}]}
 				style:left="{center[0]}px"
 				style:top="{center[1]}px"
 				style:rotate="{-hsva.h}deg"
 			></div>
-			{#if channels === 'h'}
-				<div class="preview" style:left="{center[0]}px" style:top="{center[1]}px" style:background={opaque}></div>
+			{#if !channels.includes('s')}
+				<div
+					class="preview"
+					style:left="{center[0]}px"
+					style:top="{center[1]}px"
+					style:background={channels.includes('a') ? hsvaToHex(hsva) : opaque}
+				></div>
 			{/if}
 			<div class="label" style:left="{center[0]}px" style:top="{center[1]}px">
-				{#if channels === 'h'}
-					<span>Hue</span><span class="value">{hsva.h.toFixed(1)}°</span>
-				{:else}
-					<span>Sat</span><span class="value">{(hsva.s * 100).toFixed(1)}%</span>
-					<span>Val</span><span class="value">{(hsva.v * 100).toFixed(1)}%</span>
-				{/if}
+				{#each channels as channel (channel)}
+					<span>{LABELS[channel][0]}</span><span class="value">{LABELS[channel][1](hsva)}</span>
+				{/each}
 			</div>
 		</TweakOverlay>
 	{/if}

@@ -110,8 +110,10 @@
 				<output>{opaque}</output>
 			</div>
 			<p class="hint">
-				A horizontal drag on the swatch turns the hue; a click opens the picker. In the picker, a drag on the pad
-				moves the saturation along x and the value along y, and a drag on the hue slider goes on past either end.
+				A drag on the swatch moves the saturation along x and the value along y; while Shift is down, even during
+				the drag, x turns the hue, and while Alt is down, x changes the alpha. A click opens the picker. In the
+				picker, a drag on the pad moves the saturation along x and the value along y, and a drag on the hue slider
+				goes on past either end.
 				Escape during any drag puts the color back.
 			</p>
 			<p class="hint">

@@ -1,5 +1,24 @@
-import {createHost, displace} from 'olduvai'
-import type {ContainerInput, DisplacementInput, Endo, Hit, Rect} from 'olduvai'
+import {
+	axis,
+	booleanType,
+	createHost,
+	createMachine,
+	createRouter,
+	displace,
+	displaceValues,
+	from,
+	inputsOf,
+	marksOfValues,
+	openValuePorts,
+	or,
+	pickUp,
+	signature,
+	source,
+	valuesGrip,
+	vector,
+	vectorType,
+} from 'olduvai'
+import type {ContainerInput, DisplacementInput, Endo, Hit, Rect, ValuesControl} from 'olduvai'
 import {describe, expect, it} from 'vitest'
 
 import {scrub} from '../number/scrub'
@@ -8,15 +27,21 @@ import {
 	BLACK,
 	CHANNEL_DOMAINS,
 	channelDomainOn,
+	CHANNELS,
+	colorSubstrate,
+	drivenChannels,
 	hsvaFromCss,
 	hsvaToHex,
 	padAt,
 	padCharts,
 	padPlaced,
 	padRectAt,
+	routeSwatch,
+	swatchDomains,
+	swatchRouting,
 	withChannel,
 } from './hsva'
-import type {HSVA, PadSource} from './hsva'
+import type {ColorRecord, HSVA, PadSource} from './hsva'
 
 const box = (left: number, top: number, right: number, bottom: number): Rect => ({left, top, right, bottom})
 
@@ -176,5 +201,243 @@ describe('the conversions of a color', () => {
 
 	it('wrap a hue at 360 to 0', () => {
 		expect(CHANNEL_DOMAINS.h.into(360)).toBe(0)
+	})
+})
+
+/** A record held in a variable, which counts the writes it receives. */
+const recorded = (start: HSVA) => {
+	let color = start
+	let writes = 0
+	const record: ColorRecord = {
+		read: () => color,
+		write: next => {
+			color = next
+			writes += 1
+		},
+	}
+	return {
+		record,
+		color: () => color,
+		writes: () => writes,
+		/** Changes the record as the picker does, without the substrate. */
+		set: (next: HSVA) => {
+			color = next
+		},
+	}
+}
+
+describe('the color substrate', () => {
+	it('starts at the values of the record, with one held target per channel and one for the group', () => {
+		const m = createMachine()
+		const {record, writes} = recorded({h: 200, s: 0.5, v: 0.25, a: 0.75})
+		const color = colorSubstrate(m, createRouter(m), 'c', record)
+
+		expect(color.current()).toEqual({h: 200, s: 0.5, v: 0.25, a: 0.75})
+		expect(color.group).toBe('c.color')
+		expect(Object.values(color.substrate.targets).map(target => target.name)).toEqual([
+			'c.h',
+			'c.s',
+			'c.v',
+			'c.a',
+			'c.color',
+		])
+		expect(writes()).toBe(0)
+	})
+
+	it('takes the record after it changed, and does not write the same values back', () => {
+		const m = createMachine()
+		const {record, set, writes} = recorded({h: 200, s: 0.5, v: 0.25, a: 1})
+		const color = colorSubstrate(m, createRouter(m), 'c', record)
+
+		set({h: 10, s: 0.9, v: 0.1, a: 0.5})
+		color.follow()
+
+		expect(color.current()).toEqual({h: 10, s: 0.9, v: 0.1, a: 0.5})
+		expect(writes()).toBe(0)
+	})
+
+	it('writes back to the record the member of its allowed set that a value outside it gives', () => {
+		const m = createMachine()
+		const {record, set, color: now, writes} = recorded(BLACK)
+		const color = colorSubstrate(m, createRouter(m), 'c', record)
+
+		set({h: 370, s: 1.5, v: 0.5, a: 1})
+		color.follow()
+
+		expect(color.current()).toEqual({h: 10, s: 1, v: 0.5, a: 1})
+		expect(now()).toEqual({h: 10, s: 1, v: 0.5, a: 1})
+		expect(writes()).toBe(1)
+	})
+})
+
+const LEVEL = signature(booleanType, or, [true, false])
+const MOVEMENT = signature(vectorType(2), vector(2), [
+	[1, 0],
+	[-2, 3],
+])
+
+/**
+ * A swatch's color and instrument, wired as the host wires them, with a pointer and the Shift and Alt
+ * levels fed by hand: the color substrate `c`, the ports of `displaceValues` picked up as `swatch`, and
+ * the routing of `swatchRouting(alpha)`.
+ */
+const swatch = (start: HSVA, alpha = true) => {
+	const m = createMachine()
+	const router = createRouter(m)
+	const held = recorded(start)
+	const color = colorSubstrate(m, router, 'c', held.record)
+	const pointer = m.pushChannel<readonly number[]>('pointer')
+	const movement = source('pointer', MOVEMENT, () => from(m, pointer))
+	const shift = m.pushChannel<boolean>('shift')
+	const alt = m.pushChannel<boolean>('alt')
+	const {ports} = openValuePorts(router, 'swatch', CHANNELS)
+	const unroute = routeSwatch(
+		router,
+		ports,
+		{
+			axes: [axis(m, movement, 0), axis(m, movement, 1)],
+			levels: {
+				Shift: source('shift', LEVEL, () => from(m, shift)),
+				Alt: source('alt', LEVEL, () => from(m, alt)),
+			},
+		},
+		swatchRouting(alpha)
+	)
+	const controls = m.pushChannel<ValuesControl>('controls')
+	const hand = pickUp(
+		m,
+		'swatch',
+		displaceValues(CHANNELS, swatchDomains()),
+		valuesGrip(CHANNELS),
+		inputsOf(m, ports, from(m, controls)),
+		Object.values(color.substrate.targets)
+	)
+	return {
+		router,
+		ports,
+		color,
+		hand,
+		unroute,
+		record: held.color,
+		press: () => controls.push({kind: 'press', to: color.group, values: color.substrate.current()}),
+		release: () => controls.push({kind: 'release'}),
+		abort: () => controls.push({kind: 'abort'}),
+		move: (dx: number, dy = 0) => pointer.push([dx, dy]),
+		shift: (down: boolean) => shift.push(down),
+		alt: (down: boolean) => alt.push(down),
+	}
+}
+
+describe('a drag on a swatch, through its routing', () => {
+	const START = {h: 120, s: 0.5, v: 0.5, a: 1}
+
+	it('moves s along x, then the hue while Shift is down, then s again, and holds the group throughout', () => {
+		const {color, record, press, move, shift, release} = swatch(START)
+		const holders: (string | undefined)[] = []
+
+		press()
+		move(48)
+		holders.push(color.substrate.holder('color'))
+		// 48 pixels of 240 add 0.2 to s.
+		close(record(), {h: 120, s: 0.7, v: 0.5, a: 1}, 9)
+
+		shift(true)
+		move(24)
+		holders.push(color.substrate.holder('color'))
+		// 24 pixels of 240 turn the hue by 36 degrees; s stays where the first movement left it.
+		close(record(), {h: 156, s: 0.7, v: 0.5, a: 1}, 9)
+
+		shift(false)
+		move(-24)
+		holders.push(color.substrate.holder('color'))
+		close(record(), {h: 156, s: 0.6, v: 0.5, a: 1}, 9)
+
+		release()
+		expect(holders).toEqual(['swatch', 'swatch', 'swatch'])
+		expect(color.substrate.holder('color')).toBeUndefined()
+	})
+
+	it('turns the hue from the first pixel when Shift is down before the press, and wraps it past 360', () => {
+		const {record, press, move, shift} = swatch({...START, h: 350})
+
+		shift(true)
+		press()
+		move(20)
+
+		close(record(), {h: 20, s: 0.5, v: 0.5, a: 1}, 9)
+	})
+
+	it('moves the value up as the pointer goes up', () => {
+		const {record, press, move} = swatch(START)
+
+		press()
+		move(0, -24)
+
+		close(record(), {h: 120, s: 0.5, v: 0.6, a: 1}, 9)
+	})
+
+	it('changes the alpha along x while Alt is down, only for a color whose alpha can be changed', () => {
+		const withAlpha = swatch(START)
+		withAlpha.alt(true)
+		withAlpha.press()
+		withAlpha.move(-48)
+		close(withAlpha.record(), {h: 120, s: 0.5, v: 0.5, a: 0.8}, 9)
+
+		const opaque = swatch(START, false)
+		opaque.alt(true)
+		opaque.press()
+		opaque.move(-48)
+		close(opaque.record(), {h: 120, s: 0.3, v: 0.5, a: 1}, 9)
+	})
+
+	it('moves s back from its end at once, as its chart stays within 0 and 1', () => {
+		const {record, press, move} = swatch({...START, s: 0.9})
+
+		press()
+		move(48)
+		move(48)
+		expect(record().s).toBe(1)
+		move(-24)
+
+		close(record(), {h: 120, s: 0.9, v: 0.5, a: 1}, 9)
+	})
+
+	it('puts every channel back and frees the group on an abort', () => {
+		const {color, record, press, move, shift, abort} = swatch(START)
+
+		press()
+		move(48, 24)
+		shift(true)
+		move(24)
+		abort()
+
+		close(record(), START, 9)
+		expect(color.substrate.holder('color')).toBeUndefined()
+	})
+
+	it('shows in its routing table the channels a drag changes now', () => {
+		const {router, ports, press, shift, alt, hand, move} = swatch(START)
+
+		expect(drivenChannels(router.bindings(), ports)).toEqual(['s', 'v'])
+		shift(true)
+		expect(drivenChannels(router.bindings(), ports)).toEqual(['h', 'v'])
+		alt(true)
+		expect(drivenChannels(router.bindings(), ports)).toEqual(['h', 'v', 'a'])
+		shift(false)
+		alt(false)
+		expect(drivenChannels(router.bindings(), ports)).toEqual(['s', 'v'])
+
+		press()
+		move(5)
+		expect(marksOfValues(hand.attrs())).toEqual({held: 'c.color', moved: ['s']})
+	})
+
+	it('leaves the ports unfed once its routing is revoked', () => {
+		const {router, ports, unroute} = swatch(START)
+
+		unroute()
+
+		expect(drivenChannels(router.bindings(), ports)).toEqual([])
+		expect(router.rules()).toEqual([])
 	})
 })
