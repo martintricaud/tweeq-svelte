@@ -1,6 +1,6 @@
 {
   "name": "tweeq-svelte",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A Svelte 5 port of Tweeq, parameter-tuning widgets for creative tools, with its interaction layer on olduvai",
   "license": "MIT",
   "author": "Martin Tricaud",
