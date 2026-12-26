@@ -13,6 +13,7 @@ import {
 	padAt,
 	padCharts,
 	padPlaced,
+	padRectAt,
 	withChannel,
 } from './hsva'
 import type {HSVA, PadSource} from './hsva'
@@ -77,6 +78,13 @@ describe('the pad of a color', () => {
 		expect(y.fromPixel(50)).toBe(1)
 	})
 
+	it('lies at a point on the place `padRectAt` gives', () => {
+		const color = {h: 120, s: 0.25, v: 0.75, a: 1}
+		const rect = padRectAt(color, {x: 20, y: 30}, 240)
+		expect(rect).toEqual({left: -40, top: -30, right: 200, bottom: 210})
+		expect(padAt(color, rect, {x: 20, y: 30})).toEqual(color)
+	})
+
 	it('puts its element under a point, within the pad', () => {
 		const color = {h: 120, s: 0.5, v: 0.5, a: 0.4}
 		expect(padAt(color, PAD, {x: 150, y: 100})).toEqual({h: 120, s: 0.25, v: 0.75, a: 0.4})
@@ -86,12 +94,12 @@ describe('the pad of a color', () => {
 
 describe('a drag on the pad, run by olduvai', () => {
 	/** One pad, registered as the container `pad` of a host of its own, with Displace attached. */
-	const hosted = (start: HSVA) => {
+	const hosted = (start: HSVA, rect: Rect = PAD) => {
 		const host = createHost()
 		let color = start
-		const source: PadSource = {read: () => color, write: next => (color = next), rect: () => PAD}
+		const source: PadSource = {read: () => color, write: next => (color = next), rect: () => rect}
 		host.registerPlaced('pad', padPlaced(id => (id === 'p' ? source : undefined)), true)
-		host.registerView({name: 'pad', rect: () => PAD, graph: () => [['p', PAD]]})
+		host.registerView({name: 'pad', rect: () => rect, graph: () => [['p', rect]]})
 		const planar = host.displacement('displace', displace)
 		const detach = planar.attach(new EventTarget())
 		const hit: Hit = {container: 'pad', kinds: [], element: 'p', place: {x: 0, y: 0, index: undefined}}
@@ -110,6 +118,18 @@ describe('a drag on the pad, run by olduvai', () => {
 		pad.input(pad.pointer('move', 300, 50))
 		expect(pad.color()).toEqual({h: 200, s: 0.7, v: 0.7, a: 0.3})
 		pad.detach()
+	})
+
+	it('moves the element of a swatch by 1/240 per pixel on each axis, with the charts of `padRectAt`', () => {
+		const start = {h: 200, s: 0.5, v: 0.5, a: 1}
+		const swatch = hosted(start, padRectAt(start, {x: 20, y: 20}, 240))
+		swatch.input(swatch.pointer('down', 20, 20))
+		swatch.input(swatch.pointer('move', 68, 20))
+		close(swatch.color(), {h: 200, s: 0.7, v: 0.5, a: 1}, 9)
+		swatch.input(swatch.pointer('move', 68, -28))
+		close(swatch.color(), {h: 200, s: 0.7, v: 0.7, a: 1}, 9)
+		swatch.input(swatch.pointer('up', 68, -28))
+		swatch.detach()
 	})
 
 	it('stops at the edges of the pad', () => {

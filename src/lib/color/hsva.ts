@@ -1,8 +1,9 @@
 /**
  * The color of an InputColorPad as an HSVA record: four numbers, each a target with its own domain.
  * The hue `h` is in degrees and wraps past 360; the saturation `s`, the value `v` and the alpha `a` go
- * from 0 to 1. The 2D pad shows the record as a container of one element, whose position is `(s, v)`:
- * olduvai's `displacementOnPlane` moves it as it moves any element with a position.
+ * from 0 to 1. The 2D pad shows the record as an element of a container, whose position is `(s, v)`:
+ * olduvai's `displacementOnPlane` moves it as it moves any element with a position. The swatch shows the
+ * same record as a second element of that container, with the same position and charts of its own.
  * Conversions to and from CSS colors go through colorjs.io.
  */
 import Color from 'colorjs.io'
@@ -60,6 +61,16 @@ export const padCharts = (rect: Rect): {readonly x: Chart<number>; readonly y: C
 	x: linearChart([0, 1], [rect.left, Math.max(rect.right, rect.left + 1)]),
 	y: linearChart([0, 1], [rect.bottom, Math.min(rect.top, rect.bottom - 1)]),
 })
+
+/**
+ * The place, in client pixels, of a pad `size` pixels square on which `color` lies at the point `at`.
+ * As the charts of a drag, it moves the saturation and the value by `1 / size` per pixel.
+ */
+export const padRectAt = (color: HSVA, at: Pt, size: number): Rect => {
+	const left = at.x - color.s * size
+	const bottom = at.y + color.v * size
+	return {left, top: bottom - size, right: left + size, bottom}
+}
 
 /** The record with its pad element under the client point `p`. */
 export const padAt = (color: HSVA, rect: Rect, p: Pt): HSVA => {

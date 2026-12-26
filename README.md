@@ -136,7 +136,9 @@ It takes the props `alpha` (true by default), which shows the alpha in the picke
 
 Three olduvai instruments act on the color through the package's host:
 
-- Scrub turns the hue while the pointer drags the swatch: 240 pixels of horizontal drag make one turn. The pointer is locked during the drag. Alt divides the speed by 10, Shift multiplies it by 15, and Q rounds the hue to a multiple of 15. An overlay shows the ring of hues, turned so that the current hue is at the top, and the hue in degrees. A press on the swatch without travel opens the picker, or closes it if it is open.
+- A drag on the swatch moves the saturation along x and the value along y, by 1/240 per pixel on each axis. The swatch shows the color's saturation and value as a second element of the pad's container, at the same position as the pad's element, and Displace moves it on the plane as it moves the pad. An overlay shows the pad of the current hue with its handle, and the saturation and the value in percent.
+- With Shift down at the press, a drag on the swatch turns the hue instead: Scrub moves it by 240 pixels of horizontal drag per turn. The pointer is locked during this drag. Alt divides the speed by 10, and Q rounds the hue to a multiple of 15; Shift does not change the speed, as it picks the hue. An overlay shows the ring of hues, turned so that the current hue is at the top, and the hue in degrees.
+- Which of the two the drag changes is decided at the press and holds until the release. A press on the swatch without travel opens the picker, or closes it if it is open.
 - In the picker, the hue slider and the alpha slider are number elements, as `InputNumber` fields are. Jump sets the value under the press and Scrub then moves it with the pointer, unchanged from `InputNumber`. A drag on the hue slider continues past either end and wraps. A press without travel keeps the value it set.
 - The 2D pad is an element of an olduvai container whose elements have a position: its position is the saturation along x and the value along y. Displace, which olduvai runs on a plane with `displacementOnPlane`, moves it by the pointer's movement. A press on the pad outside its handle first puts the handle under the pointer.
 
@@ -146,12 +148,13 @@ Escape during any of these drags puts the color back where it was before the pre
 
 The color pad differs from Tweeq's in these ways:
 
-- A drag on the swatch turns the hue. Tweeq's drag changes the saturation and the value, and turns the hue only while Shift, H or F is down; S, V, R, G, B and A or Alt make it change one channel.
-- The overlay of a drag on the swatch is centred on the swatch, and shows the ring of hues and the hue only. Tweeq centres it on the press and also draws the pad, the sliders and the colors of a mixed selection. The mouse wheel over the swatch does not turn the hue.
+- Shift is the only key that picks the channel of a drag on the swatch, and it is read at the press. In Tweeq, H and F also pick the hue, S, V, R, G and B pick one channel, A or Alt picks the alpha, and pressing or releasing one of these keys during a drag changes the channel from there on. Neither the other channel keys nor a change of channel during a drag are part of this version.
+- During a drag on the saturation and the value, the pointer is not locked, as on the picker's pad, and the overlay's pad stays where it was at the press while its handle follows the pointer. Tweeq locks the pointer and moves the pad under a handle that stays at the press.
+- The overlay of a drag on the swatch is centred on the swatch. Tweeq centres it on the press and also draws the sliders and the colors of a mixed selection. The mouse wheel over the swatch does not turn the hue.
 - The pad and the sliders are drawn with CSS gradients. Tweeq draws them with WebGL shaders.
 - On the hue and alpha sliders, vertical movement changes the speed of the drag, as on an `InputNumber`, and a press on the handle also sets the value under the press. Tweeq's sliders follow the horizontal movement only, and a press on the handle sets nothing.
 - Escape during a drag on the swatch, the pad or a slider puts the color back where it was at the press. Tweeq cannot cancel a drag once it has started; its Escape only closes the picker.
-- Vertical movement during a drag on the swatch changes the speed of the drag, as on an `InputNumber`. In Tweeq it moves the value, and does nothing while Shift is down.
+- Vertical movement during a drag on the hue changes the speed of the drag, as on an `InputNumber`. In Tweeq it does nothing while Shift is down.
 - The channel values show HSV only. Tweeq also offers RGB and a hex code.
 - The presets, the eyedropper, copy and paste, the right-click menu, and the props `pickers`, `presets`, `mixed` and `mixedRelative` are not part of this version.
 - The swatch takes no part in the multi-select. Tweeq selects it with the other inputs.

@@ -24,7 +24,8 @@
  * each slider of its picker shows one channel. The 2D pad of the picker is not a number: every pad is
  * an element of one olduvai container whose elements have a position, `(s, v)`, and olduvai's
  * `displacementOnPlane`, run with `displace` by `host.displacement`, moves it. A pad registers itself
- * with `registerPad`.
+ * with `registerPad`. The swatch registers a second element of that container, at the same `(s, v)`,
+ * and names it as its `plane`: a press on the swatch goes to that element unless Shift is down.
  */
 import {
 	booleanType,
@@ -130,6 +131,13 @@ export interface NumberElement {
 	 * the press then counts as a click, which takes back the jump and calls `focusText`.
 	 */
 	clickSets?(): boolean
+	/**
+	 * The element of the pad container that this element also shows, registered with `registerPad`, as
+	 * a swatch shows its color's `(s, v)`. A press on this element moves that one on the plane, unless
+	 * Shift is down at the press, which leaves the press to Scrub. On such an element Shift picks the
+	 * target and does not multiply the speed. A press without travel still calls `focusText`.
+	 */
+	plane?(): string
 }
 
 /**
@@ -196,6 +204,7 @@ const levels = {
 	control: false,
 	angleSnap: false,
 	angleSnapShift: false,
+	hue: false,
 }
 
 const chosen = writable<ReadonlySet<string>>(new Set())
@@ -244,8 +253,12 @@ type Group = {
 
 let group: Group | null = null
 
-/** The gain the levels give to a drag on `element`: 0.1 with Alt, its `snap` with Shift. */
-const gainOf = (element: NumberElement): number => keyFactor(levels, element.snap())
+/**
+ * The gain the levels give to a drag on `element`: 0.1 with Alt, its `snap` with Shift, unless the
+ * element has a plane, on which Shift picks the target instead.
+ */
+const gainOf = (element: NumberElement): number =>
+	keyFactor(element.plane === undefined ? levels : {...levels, faster: false}, element.snap())
 
 /** Gives the command of an instrument to the element `id`. A value Scrub sends is snapped while Q is down. */
 const performOn =
@@ -421,6 +434,10 @@ const startHosting = (): Hosting => {
 		levels.angleSnapShift = down
 		angleSnap()
 	})
+	// Which of its two elements a press on a swatch goes to: the hue while it is on, the plane otherwise.
+	wire('color:hue', LEVEL, keyboard.keys.Shift.level, down => {
+		levels.hue = down
+	})
 	wire('select:extend', LEVEL, keyboard.keys.Shift.level, down => {
 		levels.extend = down
 	})
@@ -502,6 +519,16 @@ const startHosting = (): Hosting => {
 				root.focus({preventScroll: true})
 			}
 		}
+		const modified = levels.extend || levels.meta || levels.control
+		// The press-time form of a rerouting rule that olduvai does not express yet: the level of the
+		// `color:hue` port at the press picks which of the two elements the press goes to, and the choice
+		// holds until the release. A rule that rerouted the drag whenever the level changed would replace it.
+		const plane = element.plane?.()
+		const click = modified ? undefined : (): void => element.focusText()
+		if (plane !== undefined && !levels.hue && pressPlane?.(plane, {x, y}, click) === true) {
+			group = null
+			return
+		}
 		const before = element.read()
 		// Select has taken the press already: the pressed element may now be selected along with others.
 		const names = selection.chosen()
@@ -517,7 +544,6 @@ const startHosting = (): Hosting => {
 			: null
 		const name = joint ? SELECTED_NUMBERS : numberTarget(id)
 		const p = {x, y}
-		const modified = levels.extend || levels.meta || levels.control
 		if (dial !== undefined && hit.container === DIAL_CONTAINER) {
 			// The press sets the angle: it is never a click.
 			hold = {id, name, modified, by: 'absolute', dial: true, pointer: p, applied: true, locked: false, unsnapped: null}
@@ -684,8 +710,11 @@ export const PAD_CONTAINER = 'tq-color-pad'
 
 const pads = new Map<string, PadSource>()
 
-/** The press in progress on a pad: the pad, and the position of its element before the press. */
-let padHold: {readonly id: string; readonly before: Pt} | null = null
+/**
+ * The press in progress on a pad element: the element, its position before the press, whether a move
+ * has reached it since, and what a press without travel does, if anything (a swatch's click).
+ */
+let padHold: {readonly id: string; readonly before: Pt; moved: boolean; readonly click?: () => void} | null = null
 
 const padHeldBy = writable<string | null>(null)
 
@@ -694,6 +723,12 @@ export const padHeld: Readable<string | null> = {subscribe: padHeldBy.subscribe}
 
 /** Puts the held pad back where it was before the press and ends the hold; false when no pad is held. */
 let abortPad: (() => boolean) | undefined
+
+/**
+ * Gives Displace a press on the pad element `id` at `p`, made on another element that shows it.
+ * `click` is called at a release that no move preceded. False when the element cannot take the press.
+ */
+let pressPlane: ((id: string, p: Pt, click: (() => void) | undefined) => boolean) | undefined
 
 const letPadGo = (): void => {
 	padHold = null
@@ -716,7 +751,18 @@ const padView: View = {
  * puts the element back itself, then feeds Displace a release.
  */
 const startPadHosting = (): void => {
-	host.registerPlaced(PAD_CONTAINER, padPlaced(id => pads.get(id)), true)
+	const placed = padPlaced(id => pads.get(id))
+	host.registerPlaced(
+		PAD_CONTAINER,
+		{
+			...placed,
+			move: (id, to) => {
+				if (padHold?.id === id) padHold.moved = true
+				placed.move(id, to)
+			},
+		},
+		true
+	)
 	host.registerView(padView)
 	const planar = host.displacement('pad', displace)
 
@@ -734,13 +780,45 @@ const startPadHosting = (): void => {
 		const rect = pad?.rect()
 		if (id === undefined || pad === undefined || rect === undefined) return
 		const color = pad.read()
-		padHold = {id, before: padPosition(color)}
+		padHold = {id, before: padPosition(color), moved: false}
 		padHeldBy.set(id)
 		if (target === root) pad.write(padAt(color, rect, {x: event.clientX, y: event.clientY}))
 	}
 	window.addEventListener('pointerdown', onPointerDown, {capture: true})
-	window.addEventListener('pointerup', letPadGo, {capture: true})
+	// A release that no move preceded is a click, for an element that shows a pad element and has one.
+	window.addEventListener(
+		'pointerup',
+		() => {
+			const held = padHold
+			letPadGo()
+			if (held !== null && !held.moved) held.click?.()
+		},
+		{capture: true}
+	)
 	planar.attach(window)
+
+	// A press routed here lands on the node of another element, so the listeners of `attach` have given
+	// Displace a press on no element. This listener, added after them, gives it the routed press.
+	let routed: {readonly id: string; readonly p: Pt} | null = null
+	pressPlane = (id, p, click) => {
+		const pad = pads.get(id)
+		if (pad === undefined || pad.rect() === undefined || host.claimed(PAD_CONTAINER)) return false
+		padHold = {id, before: padPosition(pad.read()), moved: false, click}
+		padHeldBy.set(id)
+		routed = {id, p}
+		return true
+	}
+	window.addEventListener(
+		'pointerdown',
+		() => {
+			const press = routed
+			routed = null
+			if (press === null) return
+			const hit: Hit = {container: PAD_CONTAINER, kinds: [], element: press.id, place: {...press.p, index: undefined}}
+			planar.input({kind: 'down', hit, x: press.p.x, y: press.p.y})
+		},
+		{capture: true}
+	)
 
 	abortPad = () => {
 		const held = padHold
@@ -760,7 +838,8 @@ let padHosting = false
  * Registers the pad `id`, and starts the hosting of the pads on the first call. Returns the function
  * that removes the pad. The pad's root carries `data-container` set to `PAD_CONTAINER` and
  * `data-element` set to `id`; a press on the root itself, outside the pad's handle, first puts the
- * handle under the pointer.
+ * handle under the pointer. An element that is not a pad but shows one, as a swatch does, registers it
+ * here too and names `id` as its `plane`; its presses reach the pad element through the number hosting.
  */
 export const registerPad = (id: string, pad: PadSource): (() => void) => {
 	// The keys reach the pads through the hosting of the numbers: Escape is wired there.
