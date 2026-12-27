@@ -19,13 +19,11 @@ export interface RotaryBand {
 }
 
 /**
- * The geometry of a dial, taken at a press on it. `centre` is in client pixels. `offset` is the
- * direction of the value 0, in degrees. `bands` go outward from the centre; band 0 is the ring of
- * meters, with the dial's own step.
+ * The geometry of a dial, taken at a press on it. `centre` is in client pixels. `bands` go outward
+ * from the centre; band 0 is the ring of meters, with the dial's own step.
  */
 export interface RotaryGeometry {
 	readonly centre: Pt
-	readonly offset: number
 	readonly bands: readonly RotaryBand[]
 }
 

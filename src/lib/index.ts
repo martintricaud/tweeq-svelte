@@ -12,6 +12,7 @@ export {
 	registerDial,
 	registerNumber,
 	registerPad,
+	rotating,
 	router,
 	scrubbing,
 	SELECTED_NUMBERS,
@@ -20,6 +21,7 @@ export {
 	selectionMarks,
 } from './host'
 export type {DialElement, DialPress, NumberElement} from './host'
+export type {RotaryAttrs} from './angle/rotary'
 export {default as Theme} from './Theme.svelte'
 export {default as InputNumber} from './InputNumber.svelte'
 export {default as InputAngle} from './InputAngle.svelte'

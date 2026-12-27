@@ -681,7 +681,7 @@ const startHosting = (): Hosting => {
 		if (dial !== undefined && (onDial || hit.container === DIAL_CONTAINER)) {
 			// The rotary stage gives Scrub the pointer in the dial's polar frame, through a chart of one degree per degree.
 			const mode = hit.container === DIAL_CONTAINER ? 'absolute' : 'relative'
-			const geometry: RotaryGeometry = {centre: dial.centre(), offset: dial.offset(), bands: dial.bands()}
+			const geometry: RotaryGeometry = {centre: dial.centre(), bands: dial.bands()}
 			const turn: DialHold = {mode}
 			// A press on the absolute area sets the angle: it is never a click.
 			const absolute = mode === 'absolute'
@@ -690,7 +690,7 @@ const startHosting = (): Hosting => {
 			dialPressed.set({id, mode, origin: p, pointer: p, start: before, turned: before})
 			const chart = turnChart(element.domain().chart.bounds)
 			// On the absolute area, Jump points the angle at the pointer, the short way.
-			const pointed = before + signedAngleBetween(angleAround(geometry.centre, p) - geometry.offset, before)
+			const pointed = before + signedAngleBetween(angleAround(geometry.centre, p) - dial.offset(), before)
 			jumpInputs.push({kind: 'press', to: name, chart, x: pointed, value: before, bar: absolute, focused: false})
 			dialHeld.set(true)
 			declareGridRule()

@@ -11,7 +11,6 @@ const chart = linearChart([0, 1], [0, 1])
 /** The ring of meters from 96 to 160 at 45, then two bands of the same width at 15 and 5. */
 const geometry: RotaryGeometry = {
 	centre: O,
-	offset: -90,
 	bands: [
 		{inner: 96, outer: 160, step: 45},
 		{inner: 160, outer: 224, step: 15},

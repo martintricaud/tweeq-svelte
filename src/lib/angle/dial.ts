@@ -131,10 +131,6 @@ export const turnLabel = (value: number): string => {
 export const inBand = (radius: number, band: readonly [number, number]): boolean =>
 	band[0] <= radius && radius <= band[1]
 
-/** Whether `p` lies within the ring around `centre` whose radii are `band`, both ends included. */
-export const inRing = (centre: Pt, p: Pt, band: readonly [number, number]): boolean =>
-	inBand(Math.hypot(p.x - centre.x, p.y - centre.y), band)
-
 /** The point where the segment from `a` to `b` crosses the segment from `c` to `d`, if they cross. */
 const crossing = (a: Pt, b: Pt, c: Pt, d: Pt): Pt | undefined => {
 	const denominator = (d.y - c.y) * (b.x - a.x) - (d.x - c.x) * (b.y - a.y)

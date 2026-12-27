@@ -5,7 +5,6 @@ import {
 	arcPath,
 	circlePath,
 	inBand,
-	inRing,
 	keptWithin,
 	metersPath,
 	pointAt,
@@ -164,11 +163,6 @@ describe('inBand and keptWithin', () => {
 		expect(inBand(96, [96, 160])).toBe(true)
 		expect(inBand(160, [96, 160])).toBe(true)
 		expect(inBand(161, [96, 160])).toBe(false)
-	})
-
-	it('measures the ring from its centre', () => {
-		expect(inRing({x: 10, y: 10}, {x: 10, y: 110}, [96, 160])).toBe(true)
-		expect(inRing({x: 10, y: 10}, {x: 10, y: 50}, [96, 160])).toBe(false)
 	})
 
 	const rect = {left: 0, top: 0, right: 100, bottom: 100}
