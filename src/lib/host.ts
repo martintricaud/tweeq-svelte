@@ -17,18 +17,24 @@
  *
  * An angle is a number element whose domain is an angle's (`angleDomain`), and its dial is a second
  * place that shows it. The dial registers its geometry with `registerDial`. A press on the field picks
- * Scrub, as on any number. A press on the dial also picks Scrub, and the host converts the pointer into
- * the dial's polar frame before Scrub receives it: x is the pointer's unwrapped turn around the dial's
- * centre in degrees, and y is constant (`./angle/dial`). The chart of such a press maps one degree of
- * turn to one degree of value, so the angle turns as the pointer turns around the centre. A press on the
- * dial's absolute area, the half on the side of its tip, first points the angle at the pointer through
- * Jump.
+ * Scrub, as on any number. A press on the dial also picks Scrub, with the dial's geometry on the press
+ * target. Scrub runs in series after the rotary stage (`./angle/rotary`), which converts the pointer
+ * into the dial's polar frame during a press on a dial: x is the pointer's unwrapped turn around the
+ * dial's centre in degrees, and y is constant. The stage also reads which band around the centre the
+ * pointer is in: band 0 is the ring of meters, and each band outward has a finer step. The host keeps
+ * no pointer geometry of its own. The chart of a press on a dial maps one degree of turn to one degree
+ * of value, so the angle turns as the pointer turns around the centre. A press on the dial's absolute
+ * area, the half on the side of its tip, first points the angle at the pointer through Jump.
  *
  * Scrub snaps the values it sends to the multiple the press target offers: the field's `snap`, or the
  * dial's. Its level input `snap` is fed by the level port `scrub:snap`, to which Q is bound. During a
  * press on a dial, two routing rules feed that port too: Shift, which then no longer feeds
- * `number:faster` and so does not change the gain, and the level that is on while the pointer is
- * within the dial's ring of meters.
+ * `number:faster` and so does not change the gain, and the level `dial:in-ring`, on while the pointer
+ * is within the dial's ring of meters. Scrub's quantity input `grid` is fed by the state port
+ * `scrub:grid`, which gives the smallest step of its sources and Infinity when none feeds it. During a
+ * press on a dial, a rule declared at the press and revoked at its end feeds that port, while Shift is
+ * down, from the host source `dial:grid`, the step of the band the pointer is in. The host sets the two
+ * dial sources from the rotary stage's state.
  *
  * The hue and alpha sliders of a color picker are number elements too. The 2D pad of the picker is not
  * a number: every pad is an element of one olduvai container whose elements have a position, `(s, v)`,
@@ -51,6 +57,7 @@ import {
 	displacementGrip,
 	displacementInstrument,
 	displaceValues,
+	gatherGrips,
 	endoType,
 	from,
 	fromKeyboard,
@@ -59,6 +66,7 @@ import {
 	heldPerformer,
 	inputsOf,
 	levelPort,
+	min,
 	nearest,
 	openValuePorts,
 	or,
@@ -67,15 +75,17 @@ import {
 	port,
 	scalarType,
 	selectionGrip,
+	series,
 	signature,
+	single,
 	source,
+	statePort,
 	sum,
 	valuesGrip,
 } from 'olduvai'
 import type {
 	Chart,
 	ContainerInput,
-	DisplacementFeed,
 	DisplacementState,
 	Domain,
 	Endo,
@@ -91,10 +101,11 @@ import type {
 	ValuesControl,
 	View,
 } from 'olduvai'
-import {type Readable, writable} from 'svelte/store'
+import {derived, type Readable, writable} from 'svelte/store'
 
-import {inRing, polarAt, polarMoved, polarPoint, signedAngleBetween, turnChart} from './angle/dial'
-import type {Polar} from './angle/dial'
+import {angleAround, signedAngleBetween, turnChart} from './angle/dial'
+import {inRing, rotary, stepOf} from './angle/rotary'
+import type {RotaryAttrs, RotaryBand, RotaryFeed, RotaryGeometry} from './angle/rotary'
 import {
 	CHANNELS,
 	colorSubstrate,
@@ -175,15 +186,15 @@ export interface NumberElement {
  * What the dial of an angle tells the host about itself. `root` holds every place of the dial: a press
  * inside it is a press on the dial. `centre` is in client pixels. `offset` is the direction of the value
  * 0. `snap` is the multiple a drag on the dial snaps to, which a press on the dial offers to Scrub.
- * `band` is the ring of meters, in pixels from the centre: a drag on the dial with the pointer within it
- * snaps.
+ * `bands` go outward from the centre, in pixels from it: band 0 is the ring of meters, with the step
+ * `snap`, within which a drag on the dial snaps; with Shift down, a drag in a band snaps to its step.
  */
 export interface DialElement {
 	root(): Element | undefined
 	centre(): Pt
 	offset(): number
 	snap(): number
-	band(): readonly [number, number]
+	bands(): readonly RotaryBand[]
 }
 
 /**
@@ -217,15 +228,22 @@ export const registerDial = (id: string, dial: DialElement): (() => void) => {
 	}
 }
 
-const scrubbingInstrument = displacementInstrument(scrub)
+/** Scrub, run in series after the rotary stage, which gives it the pointer in a dial's polar frame. */
+const scrubbingInstrument = gatherGrips(series(rotary, single(displacementInstrument(scrub))))
 
-const scrubbed = writable<DisplacementState<ScrubAttrs>>(scrubbingInstrument.initial)
+/** The state of the rotary stage and the state of Scrub. */
+const scrubbed = writable<readonly [RotaryAttrs, DisplacementState<ScrubAttrs>]>(scrubbingInstrument.initial)
 
 /** The state of Scrub, which its overlay draws. `held.to` names the number element it holds. */
-export const scrubbing: Readable<DisplacementState<ScrubAttrs>> = {subscribe: scrubbed.subscribe}
+export const scrubbing: Readable<DisplacementState<ScrubAttrs>> = derived(scrubbed, ([, state]) => state)
+
+/** The state of the rotary stage: the band the pointer is in during a press on a dial, which the dial's overlay draws. */
+export const rotating: Readable<RotaryAttrs> = derived(scrubbed, ([stage]) => stage)
 
 const LEVEL = signature(booleanType, or, [true, false])
 const PRESSES = signature(scalarType, sum, [1, 2])
+/** A step to snap to: the smallest of the steps fed, Infinity when none is. */
+const STEP = signature(scalarType, min, [0, 1, Infinity])
 
 /** Whether the keys that modulate the number instruments, and the keys that extend and toggle the selection, are down. */
 const levels = {
@@ -245,15 +263,9 @@ type Entry = {readonly element: NumberElement; readonly performer: ReturnType<ty
 
 const numbers = new Map<string, Entry>()
 
-/**
- * A press on a dial: whether it is on the absolute area, the dial's geometry taken at the press, and the
- * pointer in the dial's polar frame, which Scrub receives.
- */
+/** A press on a dial: whether it is on the absolute area. The rotary stage holds the dial's geometry. */
 type DialHold = {
 	readonly mode: DialPress['mode']
-	readonly centre: Pt
-	readonly band: readonly [number, number]
-	polar: Polar
 }
 
 /**
@@ -421,20 +433,30 @@ const unlockPointer = (): void => {
 }
 
 /**
- * A level the host computes: a boolean source named `name`, off at first. `set` pushes a new state on
+ * A state the host computes: a source named `name`, at `initial` at first. `set` pushes a new state on
  * the source's channel when it differs from the current one; the source's `current` returns that state.
  */
-const hostLevel = (name: string): {readonly level: Level; readonly set: (on: boolean) => void} => {
-	const channel = machine.pushChannel<boolean>(name)
-	let state = false
+const hostState = <T>(
+	name: string,
+	declared: Signature<T>,
+	initial: T
+): {readonly source: Source<T>; readonly set: (value: T) => void} => {
+	const channel = machine.pushChannel<T>(name)
+	let state = initial
 	return {
-		level: source(name, LEVEL, () => from(machine, channel), () => state),
-		set: on => {
-			if (on === state) return
-			state = on
-			channel.push(on)
+		source: source(name, declared, () => from(machine, channel), () => state),
+		set: value => {
+			if (value === state) return
+			state = value
+			channel.push(value)
 		},
 	}
+}
+
+/** A level the host computes: a boolean host state, off at first. */
+const hostLevel = (name: string): {readonly level: Level; readonly set: (on: boolean) => void} => {
+	const {source: level, set} = hostState(name, LEVEL, false)
+	return {level, set}
 }
 
 /** What `startHosting` sets up once, on the first registration. */
@@ -445,7 +467,7 @@ type Hosting = {
 	}[]
 	/** Takes an element out of the selection. */
 	readonly forget: (id: string) => void
-	/** Turns the dial levels off, for a dial whose element goes during a press on it. */
+	/** Turns the dial levels off and revokes the rule of the dial's step, for a dial whose element goes during a press on it. */
 	readonly letDialGo: () => void
 	/** The levels of the keys that the swatches' routing rules watch. */
 	readonly swatchLevels: SwatchSources['levels']
@@ -455,7 +477,7 @@ let hosting: Hosting | undefined
 
 const startHosting = (): Hosting => {
 	const keyboard = fromKeyboard(machine, window, KEYS)
-	const scrubInputs = machine.pushChannel<DisplacementFeed>('scrub:inputs')
+	const scrubInputs = machine.pushChannel<RotaryFeed>('scrub:inputs')
 	const jumpInputs = machine.pushChannel<JumpInput>('jump:inputs')
 	const stepInputs = machine.pushChannel<StepInput>('step:inputs')
 	const once = gripType(endoType(scalarType))
@@ -474,26 +496,37 @@ const startHosting = (): Hosting => {
 	const hands = [scrubHand, jumpHand, stepHand]
 	for (const hand of hands) hand.reach(together)
 
-	// During a press on the selected numbers, Scrub holds their target; its overlay is drawn on the pressed one.
-	machine.output(scrubHand.attrsStream(), state =>
-		scrubbed.set(
-			state.held?.to === SELECTED_NUMBERS && group !== null
-				? {...state, held: {...state.held, to: numberTarget(group.representative)}}
-				: state
-		)
-	)
-
-	const feed = (input: DisplacementFeed): void => scrubInputs.push(input)
-
 	// On from a press on a dial until its release or abort.
 	const dialHeld = hostLevel('dial:held')
 	// On while, during a press on a dial, the pointer is within the dial's ring of meters.
 	const inRingLevel = hostLevel('dial:in-ring')
-	/** Turns both dial levels off, after the release or the abort has been fed to Scrub. */
+	// During a press on a dial, the step of the band the pointer is in; Infinity outside every band.
+	const dialGrid = hostState('dial:grid', STEP, Infinity)
+	// The revocation of the rule that feeds `dialGrid` to Scrub while Shift is down, during a press on a dial.
+	let revokeGridRule: (() => void) | undefined
+	/** Turns both dial levels off and revokes the rule of the dial's step, after the release or the abort has been fed to Scrub. */
 	const letDialGo = (): void => {
+		revokeGridRule?.()
+		revokeGridRule = undefined
 		inRingLevel.set(false)
 		dialHeld.set(false)
 	}
+
+	// During a press on the selected numbers, Scrub holds their target; its overlay is drawn on the pressed one.
+	// The dial sources follow the rotary stage while a press on a dial is in progress.
+	machine.output(scrubHand.attrsStream(), ([stage, state]) => {
+		scrubbed.set([
+			stage,
+			state.held?.to === SELECTED_NUMBERS && group !== null
+				? {...state, held: {...state.held, to: numberTarget(group.representative)}}
+				: state,
+		])
+		const onDial = hold?.dial !== null && hold?.dial !== undefined
+		inRingLevel.set(onDial && inRing(stage))
+		dialGrid.set(onDial ? stepOf(stage) : Infinity)
+	})
+
+	const feed = (input: RotaryFeed): void => scrubInputs.push(input)
 
 	/** Opens `opened`, binds `bound` to it, calls `use` with each value that reaches it, and returns it. */
 	const wirePort = <T>(opened: Port<T>, bound: Source<T>, use: (value: T) => void): OpenedPort<T> => {
@@ -543,6 +576,19 @@ const startHosting = (): Hosting => {
 	const shift = keyboard.keys.Shift.level
 	declare(router.rule({while: dialHeld.level, source: shift, port: snapPort, insteadOf: fasterPort}))
 	declare(router.rule({while: dialHeld.level, source: inRingLevel.level, port: snapPort}))
+
+	// Scrub's quantity input `grid`: no source feeds it outside a press on a dial, so it gives Infinity there.
+	const gridPort = router.open(statePort('scrub:grid', STEP))
+	machine.output(gridPort.stream(), value =>
+		feed({kind: 'feed', input: {kind: 'quantity', name: 'grid', value}, to: hold?.name ?? null})
+	)
+	/** Feeds the step of the band the pointer is in to Scrub while Shift is down, until `letDialGo`. */
+	const declareGridRule = (): void => {
+		revokeGridRule?.()
+		const verdict = router.rule({while: shift, source: dialGrid.source, port: gridPort})
+		if (!verdict.ok) throw new Error(`the rule of the dial's step was refused: ${verdict.reason}`)
+		revokeGridRule = verdict.revoke
+	}
 
 	wire('select:extend', LEVEL, keyboard.keys.Shift.level, down => {
 		levels.extend = down
@@ -633,12 +679,10 @@ const startHosting = (): Hosting => {
 		const name = joint ? SELECTED_NUMBERS : numberTarget(id)
 		const p = {x, y}
 		if (dial !== undefined && (onDial || hit.container === DIAL_CONTAINER)) {
-			// Scrub receives the pointer in the dial's polar frame, through a chart of one degree per degree.
+			// The rotary stage gives Scrub the pointer in the dial's polar frame, through a chart of one degree per degree.
 			const mode = hit.container === DIAL_CONTAINER ? 'absolute' : 'relative'
-			const centre = dial.centre()
-			const polar = polarAt(centre, p)
-			const band = dial.band()
-			const turn: DialHold = {mode, centre, band, polar}
+			const geometry: RotaryGeometry = {centre: dial.centre(), offset: dial.offset(), bands: dial.bands()}
+			const turn: DialHold = {mode}
 			// A press on the absolute area sets the angle: it is never a click.
 			const absolute = mode === 'absolute'
 			const current: Hold = {...pressing(id, name, modified, p), dial: turn, applied: absolute}
@@ -646,11 +690,11 @@ const startHosting = (): Hosting => {
 			dialPressed.set({id, mode, origin: p, pointer: p, start: before, turned: before})
 			const chart = turnChart(element.domain().chart.bounds)
 			// On the absolute area, Jump points the angle at the pointer, the short way.
-			const pointed = before + signedAngleBetween(polar.angle - dial.offset(), before)
+			const pointed = before + signedAngleBetween(angleAround(geometry.centre, p) - geometry.offset, before)
 			jumpInputs.push({kind: 'press', to: name, chart, x: pointed, value: before, bar: absolute, focused: false})
-			inRingLevel.set(inRing(centre, p, band))
 			dialHeld.set(true)
-			grab(current, element, chart, polarPoint(polar), dial.snap())
+			declareGridRule()
+			grab(current, element, chart, p, dial.snap(), geometry)
 			return
 		}
 		const current = pressing(id, name, modified, p)
@@ -672,15 +716,24 @@ const startHosting = (): Hosting => {
 	})
 
 	/**
-	 * Gives the press `current` to Scrub, at the point `at` of its frame, through `chart`, with `snap`
-	 * as the multiple Scrub snaps to while its level `snap` is on.
+	 * Gives the press `current` to Scrub, at the point `at` on the screen, through `chart`, with `snap`
+	 * as the multiple Scrub snaps to while its level `snap` is on. On a dial, `geometry` is the dial's,
+	 * which the rotary stage reads to give Scrub the pointer in the dial's polar frame.
 	 * Scrub starts from the value after the jump; an abort brings it back there, then Jump's undo to the
 	 * value before the press.
 	 */
-	const grab = (current: Hold, element: NumberElement, chart: Chart<number>, at: Pt, snap: number): void => {
+	const grab = (
+		current: Hold,
+		element: NumberElement,
+		chart: Chart<number>,
+		at: Pt,
+		snap: number,
+		geometry?: RotaryGeometry
+	): void => {
+		const target = {chart, value: element.read(), snap, ...(geometry === undefined ? {} : {rotary: geometry})}
 		feed({kind: 'gain', value: gainOf(current, element)})
 		feed({kind: 'feed', input: {kind: 'move', p: at}, to: null})
-		feed({kind: 'feed', input: {kind: 'press', target: {chart, value: element.read(), snap}}, to: current.name})
+		feed({kind: 'feed', input: {kind: 'press', target}, to: current.name})
 	}
 
 	const end = (): void => {
@@ -755,13 +808,9 @@ const startHosting = (): Hosting => {
 				}
 			: {x: event.clientX, y: event.clientY}
 		const {dial} = current
-		if (dial !== null) {
-			dial.polar = polarMoved(dial.polar, current.pointer)
-			dialPressed.update(press => press && {...press, pointer: current.pointer})
-			inRingLevel.set(inRing(dial.centre, current.pointer, dial.band))
-		}
-		const p = dial === null ? current.pointer : polarPoint(dial.polar)
-		feed({kind: 'feed', input: {kind: 'move', p}, to: current.name})
+		if (dial !== null) dialPressed.update(press => press && {...press, pointer: current.pointer})
+		// On a dial, the rotary stage converts the point into the dial's polar frame.
+		feed({kind: 'feed', input: {kind: 'move', p: current.pointer}, to: current.name})
 		// A drag on a dial reads where the pointer is, which a locked pointer no longer tells: it stays unlocked.
 		if (current.applied && !current.locked && !element.bar() && dial === null) lockPointer(current, element)
 	}

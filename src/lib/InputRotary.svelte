@@ -6,12 +6,15 @@
 	 * mode), and the half of the dial on the side of its tip, the absolute area, where the press first
 	 * points the angle at the pointer (Tweeq's absolute mode). It handles no input itself. It tells the
 	 * host its geometry, and while a press on it is in progress it draws the overlay from the host's
-	 * state of that press and from Scrub's state, which says whether the values are snapped.
+	 * state of that press, from the rotary stage's state, which says which band the pointer is in, and
+	 * from Scrub's state, which says whether the values are snapped and to which step.
 	 */
 	import type {Pt} from 'olduvai'
 
-	import {keptWithin, metersPath, radialLine, turnLabel, turnTrace} from './angle/dial'
-	import {DIAL_CONTAINER, dialPress, NUMBER_CONTAINER, registerDial, scrubbing} from './host'
+	import {circlePath, keptWithin, metersPath, radialLine, turnLabel, turnTrace} from './angle/dial'
+	import type {RotaryBand} from './angle/rotary'
+	import {DIAL_CONTAINER, dialPress, NUMBER_CONTAINER, registerDial, rotating, scrubbing} from './host'
+	import {scrubStep} from './number/scrub'
 	import TweakOverlay from './TweakOverlay.svelte'
 
 	interface Props {
@@ -22,10 +25,16 @@
 		snap?: number
 		/** The direction of the value 0, in degrees clockwise from the right: -90 puts it at the top. */
 		angleOffset?: number
+		/**
+		 * The steps of the bands outside the ring of meters, outward, each band as wide as the ring. With
+		 * Shift down, a drag with the pointer in a band snaps to its step. Only the steps smaller than
+		 * `snap` make a band.
+		 */
+		finer?: readonly number[]
 		disabled?: boolean
 	}
 
-	let {id, value, snap = 45, angleOffset = -90, disabled = false}: Props = $props()
+	let {id, value, snap = 45, angleOffset = -90, finer = [15, 5, 1], disabled = false}: Props = $props()
 
 	/** The outer radius of the ring of meters, in pixels, as in Tweeq. */
 	const BAND_OUTER = 160
@@ -40,10 +49,19 @@
 		const rect = root?.getBoundingClientRect()
 		return rect === undefined ? {x: 0, y: 0} : {x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2}
 	}
-	const band = (): readonly [number, number] => [inputHeight * 4, BAND_OUTER]
+	/** The ring of meters, with the dial's own step. */
+	const ring = (): RotaryBand => ({inner: inputHeight * 4, outer: BAND_OUTER, step: snap})
+	/** The ring, then one band per step of `finer` smaller than `snap`, outward, each as wide as the ring. */
+	const bands = (): readonly RotaryBand[] => {
+		const width = BAND_OUTER - inputHeight * 4
+		const outside = finer
+			.filter(step => step < snap)
+			.map((step, i) => ({inner: BAND_OUTER + i * width, outer: BAND_OUTER + (i + 1) * width, step}))
+		return [ring(), ...outside]
+	}
 
 	$effect(() =>
-		registerDial(id, {root: () => root, centre, offset: () => angleOffset, snap: () => snap, band})
+		registerDial(id, {root: () => root, centre, offset: () => angleOffset, snap: () => snap, bands})
 	)
 
 	const press = $derived($dialPress?.id === id ? $dialPress : null)
@@ -51,12 +69,19 @@
 
 	/**
 	 * What the overlay draws, from the press: on the absolute area, the line from the centre to the
-	 * pointer at the angle; elsewhere, the turn made since the press.
+	 * pointer at the angle; elsewhere, the turn made since the press. While the rotary stage holds the
+	 * dial's frame, it draws the circles between the bands, and the meters of the step in force in the
+	 * band the pointer is in, or in the ring when the pointer is in no band.
 	 */
 	const overlay = $derived.by(() => {
 		if (press === null) return null
 		const c = centre()
-		const [inner, outer] = band()
+		const {frame, band} = $rotating
+		const shown = frame === null || band === null ? ring() : (frame.geometry.bands[band] ?? ring())
+		const step = frame === null ? snap : (scrubStep($scrubbing.attrs) ?? snap)
+		const {inner, outer} = shown
+		const boundaries = frame === null ? [] : frame.geometry.bands.flatMap(each => [each.inner, each.outer])
+		const circles = [...new Set(boundaries)].map(r => circlePath(c, r)).join(' ')
 		const radius = Math.hypot(press.pointer.x - c.x, press.pointer.y - c.y)
 		const {start, turned} = press
 		const snapped = $scrubbing.attrs.snap
@@ -64,7 +89,7 @@
 			press.mode === 'absolute'
 				? radialLine(c, turned + angleOffset, inputHeight, radius)
 				: turnTrace(c, start + angleOffset, turned + angleOffset, inputHeight * 4, inputHeight / 4)
-		const active = snapped && turned % snap === 0 ? radialLine(c, turned + angleOffset, inner, outer) : ''
+		const active = snapped && turned % step === 0 ? radialLine(c, turned + angleOffset, inner, outer) : ''
 		const bounds = {
 			left: LABEL_MARGIN,
 			top: LABEL_MARGIN,
@@ -74,7 +99,7 @@
 		const label = keptWithin(press.origin, press.pointer, bounds)
 		const moved = {x: press.pointer.x - press.origin.x, y: press.pointer.y - press.origin.y}
 		const arrows = (Math.atan2(moved.y, moved.x) * 180) / Math.PI + 90
-		return {meters: metersPath(c, snap, inner, outer, angleOffset), snapped, path, active, label, arrows}
+		return {meters: metersPath(c, step, inner, outer, angleOffset), circles, snapped, path, active, label, arrows}
 	})
 </script>
 
@@ -112,6 +137,7 @@
 						<path d="M 0 0 L 6 3 L 0 6 Z" />
 					</marker>
 				</defs>
+				<path class="thin gray bands" d={overlay.circles} />
 				<path class={['thin', 'gray', 'meters', {snap: overlay.snapped}]} d={overlay.meters} />
 				<path
 					class={['bold', press?.mode === 'relative' ? 'trace' : 'meter']}
@@ -247,6 +273,11 @@
 
 	.bold {
 		stroke-width: 2;
+	}
+
+	/* The circles between the bands, drawn faintly behind the meters. */
+	.bands {
+		opacity: 0.5;
 	}
 
 	.meters.snap {

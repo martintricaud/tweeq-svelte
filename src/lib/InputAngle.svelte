@@ -17,13 +17,23 @@
 		snap?: number
 		/** The direction of the value 0 on the dial, in degrees clockwise from the right. */
 		angleOffset?: number
+		/** The steps of the dial's bands outside its ring of meters, outward ([15, 5, 1] when absent). */
+		finer?: readonly number[]
 		precision?: number
 		disabled?: boolean
 		invalid?: boolean
 	}
 
-	let {value = $bindable(), wrap = false, snap, angleOffset = -90, precision, disabled = false, invalid = false}: Props =
-		$props()
+	let {
+		value = $bindable(),
+		wrap = false,
+		snap,
+		angleOffset = -90,
+		finer,
+		precision,
+		disabled = false,
+		invalid = false,
+	}: Props = $props()
 
 	const id = $props.id()
 	const domain = $derived(angleDomain(wrap))
@@ -34,7 +44,7 @@
 </script>
 
 <div class="TqInputAngle" bind:clientWidth={width} bind:clientHeight={height}>
-	<InputRotary {id} {value} snap={snap ?? 45} {angleOffset} {disabled} />
+	<InputRotary {id} {value} snap={snap ?? 45} {angleOffset} {finer} {disabled} />
 	<div class={['number', {hidden: !showNumber}]}>
 		<InputNumber bind:value {id} {domain} snap={snap ?? 10} suffix="°" {precision} {disabled} {invalid} />
 	</div>
