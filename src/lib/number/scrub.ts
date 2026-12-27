@@ -6,9 +6,11 @@
  * The value sent is rounded to the precision the drag shows; what is left over stays in the travel and
  * counts in the next move.
  * While snapping is on and the target offered a multiple at the press, the value sent is the nearest
- * multiple of it; the travel stays unsnapped, so turning snapping off gives the unsnapped value back.
+ * multiple of the step in force: the smaller of that multiple and the last step fed. The travel stays
+ * unsnapped, so turning snapping off gives the unsnapped value back.
  * The keys that modulate the drag are not read here: the host feeds the gain through the gain input of
- * `displacementInstrument`, and the snapping through the level input named `snap`.
+ * `displacementInstrument`, the snapping through the level input named `snap`, and the step through the
+ * quantity input named `grid`, from a router state port.
  */
 import {clampTo, identity} from 'olduvai'
 import type {Chart, Displacement, Pt} from 'olduvai'
@@ -44,7 +46,8 @@ export interface ScrubHeld {
  * the running average of the direction of movement, with both components positive and a length of 1.
  * `weight`, from 0 to 1, is how horizontal that direction is: the share of a movement that moves the value.
  * `snap` is whether the values sent are snapped to the held target's grid. It is the state of the level
- * named `snap`, so a press and a release leave it as it is.
+ * named `snap`, so a press and a release leave it as it is. `fine` is the last value of the quantity named
+ * `grid`, Infinity until one arrives; a press and a release leave it as it is too.
  */
 export interface ScrubAttrs {
 	readonly p: Pt
@@ -52,6 +55,7 @@ export interface ScrubAttrs {
 	readonly direction: Pt
 	readonly weight: number
 	readonly snap: boolean
+	readonly fine: number
 	readonly held: ScrubHeld | null
 }
 
@@ -77,8 +81,16 @@ const bounded = (chart: Chart<number>): boolean =>
 export const scrubPrecision = (held: ScrubHeld, gesture: number): number =>
 	Math.max(precisionOf(valuePerPixel(held.chart, held.start)), precisionOf(gesture))
 
-/** The grid the values sent are snapped to: the held target's, while snapping is on; otherwise null. */
-const gridOf = (held: ScrubHeld, snap: boolean): number | null => (snap ? held.grid : null)
+/**
+ * The step the values sent are snapped to: while snapping is on, the smaller of the held target's multiple
+ * and the step fed. It is null when snapping is off or the target offered no multiple at the press.
+ */
+const gridOf = (held: ScrubHeld, attrs: ScrubAttrs): number | null =>
+	attrs.snap && held.grid !== null ? Math.min(held.grid, attrs.fine) : null
+
+/** The step in force now, for the overlay: null when Scrub holds nothing, does not snap, or has no step. */
+export const scrubStep = (attrs: ScrubAttrs): number | null =>
+	attrs.held === null ? null : gridOf(attrs.held, attrs)
 
 /**
  * The number of decimals of the values sent: the drag's precision, and while snapping, enough decimals
@@ -100,7 +112,26 @@ const moveTo = (held: ScrubHeld, next: number, digits: number) => {
 	return (v: number) => roundTo(v + by, digits)
 }
 
-const INITIAL: ScrubAttrs = {p: {x: 0, y: 0}, gesture: 1, direction: UNIT_X, weight: 1, snap: false, held: null}
+/** Snaps the held target again from its unsnapped travel, after a change of `attrs.snap` or `attrs.fine`. */
+const resnap = (attrs: ScrubAttrs): readonly [ScrubAttrs, (v: number) => number] => {
+	const {held} = attrs
+	if (held === null) return [attrs, identity]
+	const grid = gridOf(held, attrs)
+	const digits = sentPrecision(held, attrs.gesture, grid)
+	const next = valueAt(held, held.travel, digits, grid)
+	if (next === held.sent) return [attrs, identity]
+	return [{...attrs, held: {...held, sent: next}}, moveTo(held, next, digits)]
+}
+
+const INITIAL: ScrubAttrs = {
+	p: {x: 0, y: 0},
+	gesture: 1,
+	direction: UNIT_X,
+	weight: 1,
+	snap: false,
+	fine: Infinity,
+	held: null,
+}
 
 export const scrub: Displacement<ScrubAttrs> = {
 	name: 'scrub',
@@ -122,16 +153,14 @@ export const scrub: Displacement<ScrubAttrs> = {
 				}
 				case 'release':
 					return [{...attrs, gesture: 1, held: null}, identity]
-				case 'level': {
-					if (input.name !== 'snap') return [attrs, identity]
-					const {held} = attrs
-					const nextAttrs: ScrubAttrs = {...attrs, snap: input.on}
-					if (held === null) return [nextAttrs, identity]
-					const grid = gridOf(held, input.on)
-					const digits = sentPrecision(held, attrs.gesture, grid)
-					const next = valueAt(held, held.travel, digits, grid)
-					if (next === held.sent) return [nextAttrs, identity]
-					return [{...nextAttrs, held: {...held, sent: next}}, moveTo(held, next, digits)]
+				case 'level':
+					return input.name === 'snap' ? resnap({...attrs, snap: input.on}) : [attrs, identity]
+				case 'quantity': {
+					if (input.name !== 'grid') return [attrs, identity]
+					const nextAttrs: ScrubAttrs = {...attrs, fine: input.value}
+					// Outside a hold, or while not snapping, a new step changes no value.
+					const snapping = attrs.held !== null && gridOf(attrs.held, attrs) !== null
+					return snapping ? resnap(nextAttrs) : [nextAttrs, identity]
 				}
 				case 'modifier':
 				case 'frame':
@@ -146,7 +175,7 @@ export const scrub: Displacement<ScrubAttrs> = {
 			const direction = averaged(attrs.direction, d)
 			const weight = smoothstep(0.4, 0.6, direction.x)
 			const travel = held.travel + d.x * attrs.gesture * weight
-			const grid = gridOf(held, attrs.snap)
+			const grid = gridOf(held, attrs)
 			const digits = sentPrecision(held, attrs.gesture, grid)
 			const next = valueAt(held, travel, digits, grid)
 

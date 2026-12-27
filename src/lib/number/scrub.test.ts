@@ -14,7 +14,7 @@ import {
 import type {Chart, DisplacementFeed, DisplacementInput, Endo} from 'olduvai'
 import {describe, expect, it} from 'vitest'
 
-import {MAX_GESTURE_BOUNDED, scaleLines, scrub} from './scrub'
+import {MAX_GESTURE_BOUNDED, scaleLines, scrub, scrubStep} from './scrub'
 import type {ScrubAttrs} from './scrub'
 
 /** One value per pixel, pixel 0 at value 0, with no end. */
@@ -26,6 +26,7 @@ const pressOn = (value: number, chart: Chart<number> = unit, snap?: number): Dis
 	target: snap === undefined ? {chart, value} : {chart, value, snap},
 })
 const level = (on: boolean, name = 'snap'): DisplacementInput => ({kind: 'level', name, on})
+const grid = (value: number, name = 'grid'): DisplacementInput => ({kind: 'quantity', name, value})
 
 /** The state and the last endo after a sequence of inputs, fed to Scrub's transfer directly. */
 const run = (...inputs: DisplacementInput[]): readonly [ScrubAttrs, Endo<number>] =>
@@ -144,6 +145,59 @@ describe("Scrub's snapping", () => {
 		expect(attrs.snap).toBe(true)
 		expect(attrs.held).toBeNull()
 		expect(endo(60)).toBe(60)
+	})
+})
+
+describe("Scrub's step fed through the quantity named grid", () => {
+	it('snaps a hold at 60 on a grid of 45 to 60 when a grid of 5 arrives, then a move to 67 gives 65', () => {
+		const [snapped] = run(move(0), pressOn(60, unit, 45), level(true))
+		expect(snapped.held?.sent).toBe(45)
+		const [fine, fineEndo] = scrub.instrument.transfer(grid(5), snapped)
+		expect(fineEndo(45)).toBe(60)
+		expect(fine.fine).toBe(5)
+		expect(scrubStep(fine)).toBe(5)
+		const [moved, movedEndo] = scrub.instrument.transfer(move(7), fine)
+		expect(movedEndo(60)).toBe(65)
+		expect(moved.held?.sent).toBe(65)
+	})
+
+	it('gives the dial its own step back when a grid of Infinity arrives: 65 becomes 45', () => {
+		const [fine] = run(move(0), pressOn(60, unit, 45), level(true), grid(5), move(7))
+		expect(fine.held?.sent).toBe(65)
+		const [coarse, endo] = scrub.instrument.transfer(grid(Infinity), fine)
+		expect(endo(65)).toBe(45)
+		expect(scrubStep(coarse)).toBe(45)
+	})
+
+	it('changes nothing for a grid fed while not snapping, and uses it at the first snap after', () => {
+		const [fed, fedEndo] = run(move(0), pressOn(60, unit, 45), grid(5))
+		expect(fedEndo(60)).toBe(60)
+		expect(fed.held?.sent).toBe(60)
+		expect(scrubStep(fed)).toBeNull()
+		const [moved, movedEndo] = scrub.instrument.transfer(move(7), fed)
+		expect(movedEndo(60)).toBe(67)
+		const [on, onEndo] = scrub.instrument.transfer(level(true), moved)
+		expect(onEndo(67)).toBe(65)
+		expect(scrubStep(on)).toBe(5)
+	})
+
+	it('never snaps on a target that offered no multiple at the press, whatever the grid', () => {
+		const [attrs, endo] = run(move(0), pressOn(60), level(true), grid(5))
+		expect(endo(60)).toBe(60)
+		expect(scrubStep(attrs)).toBeNull()
+		const [, moved] = scrub.instrument.transfer(move(7), attrs)
+		expect(moved(60)).toBe(67)
+	})
+
+	it('keeps the grid across a press and a release, and ignores a quantity with another name', () => {
+		const [held] = run(grid(5), move(0), pressOn(60, unit, 45), level(true))
+		expect(held.fine).toBe(5)
+		expect(held.held?.sent).toBe(60)
+		const [released] = scrub.instrument.transfer({kind: 'release'}, held)
+		expect(released.fine).toBe(5)
+		const [other, otherEndo] = scrub.instrument.transfer(grid(1, 'other'), held)
+		expect(other).toBe(held)
+		expect(otherEndo(60)).toBe(60)
 	})
 })
 
