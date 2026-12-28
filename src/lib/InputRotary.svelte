@@ -11,7 +11,7 @@
 	 */
 	import type {Pt} from 'olduvai'
 
-	import {circlePath, keptWithin, metersPath, radialLine, turnLabel, turnTrace} from './angle/dial'
+	import {keptWithin, metersPath, radialLine, TURN, turnLabel, turnTrace} from './angle/dial'
 	import type {RotaryBand} from './angle/rotary'
 	import {DIAL_CONTAINER, dialPress, NUMBER_CONTAINER, registerDial, rotating, scrubbing} from './host'
 	import {scrubStep} from './number/scrub'
@@ -38,6 +38,11 @@
 
 	/** The outer radius of the ring of meters, in pixels, as in Tweeq. */
 	const BAND_OUTER = 160
+	/**
+	 * The least distance, in pixels, between two adjacent meters at the inner edge of the ring drawn. A step
+	 * whose meters would be closer moves the ring outward, by no more than that needs.
+	 */
+	const TICK_GAP = 3
 	/** How far the label stays from the edges of the window, in pixels. */
 	const LABEL_MARGIN = 40
 
@@ -69,19 +74,17 @@
 
 	/**
 	 * What the overlay draws, from the press: on the absolute area, the line from the centre to the
-	 * pointer at the angle; elsewhere, the turn made since the press. While the rotary stage holds the
-	 * dial's frame, it draws the circles between the bands, and the meters of the step in force in the
-	 * band the pointer is in, or in the ring when the pointer is in no band.
+	 * pointer at the angle; elsewhere, the turn made since the press. The meters show the step in force,
+	 * on the ring of meters; a step whose meters would be closer than `TICK_GAP` at the ring's inner edge
+	 * moves the ring outward, keeping its width, by what that gap needs. The bands that pick the step are
+	 * not drawn.
 	 */
 	const overlay = $derived.by(() => {
 		if (press === null) return null
 		const c = centre()
-		const {frame, band} = $rotating
-		const shown = frame === null || band === null ? ring() : (frame.geometry.bands[band] ?? ring())
-		const step = frame === null ? snap : (scrubStep($scrubbing.attrs) ?? snap)
-		const {inner, outer} = shown
-		const boundaries = frame === null ? [] : frame.geometry.bands.flatMap(each => [each.inner, each.outer])
-		const circles = [...new Set(boundaries)].map(r => circlePath(c, r)).join(' ')
+		const step = $rotating.frame === null ? snap : (scrubStep($scrubbing.attrs) ?? snap)
+		const inner = Math.max(ring().inner, (TICK_GAP * (TURN / step)) / (2 * Math.PI))
+		const outer = inner + (ring().outer - ring().inner)
 		const radius = Math.hypot(press.pointer.x - c.x, press.pointer.y - c.y)
 		const {start, turned} = press
 		const snapped = $scrubbing.attrs.snap
@@ -99,7 +102,7 @@
 		const label = keptWithin(press.origin, press.pointer, bounds)
 		const moved = {x: press.pointer.x - press.origin.x, y: press.pointer.y - press.origin.y}
 		const arrows = (Math.atan2(moved.y, moved.x) * 180) / Math.PI + 90
-		return {meters: metersPath(c, step, inner, outer, angleOffset), circles, snapped, path, active, label, arrows}
+		return {meters: metersPath(c, step, inner, outer, angleOffset), snapped, path, active, label, arrows}
 	})
 </script>
 
@@ -137,7 +140,6 @@
 						<path d="M 0 0 L 6 3 L 0 6 Z" />
 					</marker>
 				</defs>
-				<path class="thin gray bands" d={overlay.circles} />
 				<path class={['thin', 'gray', 'meters', {snap: overlay.snapped}]} d={overlay.meters} />
 				<path
 					class={['bold', press?.mode === 'relative' ? 'trace' : 'meter']}
@@ -273,11 +275,6 @@
 
 	.bold {
 		stroke-width: 2;
-	}
-
-	/* The circles between the bands, drawn faintly behind the meters. */
-	.bands {
-		opacity: 0.5;
 	}
 
 	.meters.snap {
