@@ -4,8 +4,8 @@
  * instrument's own gain: down slows it, up speeds it up, by 0.98 per pixel. A direction filter decides
  * how much of a movement is horizontal, so that a vertical stroke changes the gain without moving the value.
  * The value sent is rounded to the precision the drag shows; what is left over stays in the travel and
- * counts in the next move. Each endo sets the value; it does not add to it, since a target may round what
- * it is given to its own step.
+ * counts in the next move. Each endo adds the change from the value last sent: during a hold, the target
+ * holds the value unwrapped and unrounded, so the change is not lost.
  * While snapping is on and the target offered a multiple at the press, the value sent is the nearest
  * multiple of the step in force: the smaller of that multiple and the last step fed. The travel stays
  * unsnapped, so turning snapping off gives the unsnapped value back.
@@ -108,11 +108,14 @@ const valueAt = (held: ScrubHeld, travel: number, digits: number, grid: number |
 }
 
 /**
- * The endo that puts the target at `next`. It is constant: a target that rounds what it is given to its
- * own step keeps a value apart from `sent`, and a change added to that value would be lost below half a
- * step and move the target by the wrong amount above it.
+ * The endo that moves the target from the value last sent to `next`, by adding the difference. The
+ * target's value during a hold is unwrapped and unrounded, so the addition loses nothing; the owner
+ * projects what it stores at the write.
  */
-const moveTo = (next: number) => (): number => next
+const moveTo = (held: ScrubHeld, next: number, digits: number) => {
+	const by = next - held.sent
+	return (v: number) => roundTo(v + by, digits)
+}
 
 /** Snaps the held target again from its unsnapped travel, after a change of `attrs.snap` or `attrs.fine`. */
 const resnap = (attrs: ScrubAttrs): readonly [ScrubAttrs, (v: number) => number] => {
@@ -122,7 +125,7 @@ const resnap = (attrs: ScrubAttrs): readonly [ScrubAttrs, (v: number) => number]
 	const digits = sentPrecision(held, attrs.gesture, grid)
 	const next = valueAt(held, held.travel, digits, grid)
 	if (next === held.sent) return [attrs, identity]
-	return [{...attrs, held: {...held, sent: next}}, moveTo(next)]
+	return [{...attrs, held: {...held, sent: next}}, moveTo(held, next, digits)]
 }
 
 const INITIAL: ScrubAttrs = {
@@ -194,7 +197,7 @@ export const scrub: Displacement<ScrubAttrs> = {
 				held: {...held, travel, sent: next},
 			}
 			if (next === held.sent) return [nextAttrs, identity]
-			return [nextAttrs, moveTo(next)]
+			return [nextAttrs, moveTo(held, next, digits)]
 		},
 	},
 	gain: attrs => attrs.gesture,

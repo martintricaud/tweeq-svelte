@@ -279,13 +279,13 @@ describe('scaleLines', () => {
 	})
 })
 
-describe('the endo sets the value', () => {
-	it('gives the value reached whatever the target holds, so a target that rounds to its step is not moved by a lost change', () => {
+describe('the endo adds the change from the value last sent', () => {
+	it('adds the change from 5 to 5.08, which a move of 3 pixels reaches, to whatever value the target holds', () => {
 		let attrs = scrub.instrument.attrs
 		;[attrs] = scrub.instrument.transfer({kind: 'move', p: {x: 0, y: 0}}, attrs)
 		;[attrs] = scrub.instrument.transfer({kind: 'press', target: {chart: linearChart([0, 10], [0, 400]), value: 5}}, attrs)
 		const [, endo] = scrub.instrument.transfer({kind: 'move', p: {x: 3, y: 0}}, attrs)
 		expect(endo(5)).toBe(5.08)
-		expect(endo(5.5)).toBe(5.08)
+		expect(endo(7)).toBe(7.08)
 	})
 })

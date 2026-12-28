@@ -2,7 +2,9 @@
  * The package's one olduvai host, and the hosting of the number instruments over it.
  *
  * Every InputNumber registers itself as a number element: a held target that receives endos of its
- * value. Scrub, Jump and Step stay in hand from the first registration on, as the defaults of number
+ * value. The target is olduvai's `heldFold`: during a hold it keeps the value the commands reach,
+ * unwrapped and unrounded, and the element stores the projection of that value by its domain at each
+ * write. The dial's overlay draws the turn as the sum of the changes the target reports. Scrub, Jump and Step stay in hand from the first registration on, as the defaults of number
  * elements: this is the counterpart, for targets of a number, of the `always` flag that olduvai's host
  * gives to containers whose elements have a position. An instrument that claims the number container
  * with `host.claim` takes the number elements from them.
@@ -12,8 +14,9 @@
  *
  * The number elements can be selected together. The selection is a substrate of olduvai's, which Select
  * writes to (`./select`). A press on an element selected along with others makes the selected numbers
- * the target of the press: one held target, which Scrub and Jump reach as they reach a single number,
- * and which moves every member by the change the instrument makes to the pressed one.
+ * the target of the press: one held target, which Scrub and Jump reach as they reach a single number.
+ * Its value is the pressed element's, and each write moves every member by the change of that value
+ * since the press, from the member's own value at the press.
  *
  * An angle is a number element whose domain is an angle's (`angleDomain`), and its dial is a second
  * place that shows it. The dial registers its geometry with `registerDial`. A press on the field picks
@@ -63,7 +66,7 @@ import {
 	fromKeyboard,
 	fromPointer,
 	gripType,
-	heldPerformer,
+	heldFold,
 	inputsOf,
 	levelPort,
 	min,
@@ -259,7 +262,15 @@ const chosen = writable<ReadonlySet<string>>(new Set())
 /** The names of the selected number targets, as `numberTarget` gives them. */
 export const selectedNumbers: Readable<ReadonlySet<string>> = {subscribe: chosen.subscribe}
 
-type Entry = {readonly element: NumberElement; readonly performer: ReturnType<typeof heldPerformer<Endo<number>>>}
+/** The held target of a number element, or of the selected numbers. */
+type NumberTarget = ReturnType<typeof heldFold<number, Endo<number>>>
+
+type Entry = {
+	readonly element: NumberElement
+	readonly target: NumberTarget
+	/** Stops following the target's changes. */
+	readonly unfollow: () => void
+}
 
 const numbers = new Map<string, Entry>()
 
@@ -282,27 +293,19 @@ type Hold = {
 	pointer: Pt
 	applied: boolean
 	locked: boolean
-	/**
-	 * The value the last command led to, from the value at the press. It is not brought within the
-	 * element's domain, so on a wrapping angle it counts the turns, as `Group.moved` does; the turn the
-	 * overlay draws is the change of this value, not of the stored one.
-	 */
-	reached: number
 }
 
 let hold: Hold | null = null
 
 /**
  * The selected numbers, while a press on one of them makes them its target. `representative` is the
- * pressed element; `base` is its value at the press, and `moved` the value the commands lead it to.
- * `starts` gives each member's value at the press.
+ * pressed element and `base` its value at the press. `starts` gives each member's value at the press.
  * It outlives `hold` until the end of the release or of the abort, whose commands still reach it.
  */
 type Group = {
 	readonly representative: string
 	readonly base: number
 	readonly starts: ReadonlyMap<string, number>
-	moved: number
 }
 
 let group: Group | null = null
@@ -331,43 +334,28 @@ const turnBy = (current: Hold, by: number): void => {
 	if (current.dial !== null) dialPressed.update(press => press && {...press, turned: press.turned + by})
 }
 
-/** Gives the command of an instrument to the element `id`, and during a hold marks it as applied. */
-const performOn =
-	(id: string) =>
-	(command: Endo<number>): void => {
-		const entry = numbers.get(id)
-		if (entry === undefined) return
-		const {element, performer} = entry
-		const current = steering(performer.holder(), numberTarget(id))
-		const next = command(current?.reached ?? element.read())
-		element.write(element.domain().into(next))
+/**
+ * The held target named `name` over a value that `read` gives and `write` stores, and what follows its
+ * changes: a change during a hold marks the hold as applied and moves the dial's overlay. Commands are
+ * endos of the value; the hold keeps the value they reach, so `write` may project what it stores.
+ */
+const heldNumber = (
+	name: string,
+	read: () => number,
+	write: (value: number) => void
+): {readonly target: NumberTarget; readonly unfollow: () => void} => {
+	const target = heldFold(machine, router, name, endoType(scalarType), {read, write, act: (value, f) => f(value)})
+	const unfollow = machine.output(target.changes(), ({from, to}) => {
+		const current = steering(target.holder(), name)
 		if (current === null) return
 		current.applied = true
-		turnBy(current, next - current.reached)
-		current.reached = next
-	}
-
-/**
- * Gives the command of an instrument to the selected numbers. The command acts on the value of the
- * pressed element, and every member moves by the change it makes there, from its own value at the
- * press. Scrub's endos set the pressed element's value, so the members follow the change of that
- * value; the abort's endo puts it back at the press, and so every member. When Scrub snaps,
- * the pressed element's value is a multiple of its snap and the other members move by the same change,
- * so their values are not snapped.
- */
-const performOnSelected = (holder: string | undefined, command: Endo<number>): void => {
-	if (group === null) return
-	const current = steering(holder, SELECTED_NUMBERS)
-	const before = group.moved
-	group.moved = command(group.moved)
-	for (const [member, value] of movedTogether(group.starts, group.base, group.moved)) {
-		const element = numbers.get(member)?.element
-		if (element !== undefined) element.write(element.domain().into(value))
-	}
-	if (current === null) return
-	current.applied = true
-	turnBy(current, group.moved - before)
+		turnBy(current, to - from)
+	})
+	return {target, unfollow}
 }
+
+/** Writes `value` to `element`, projected by its domain. */
+const store = (element: NumberElement, value: number): void => element.write(element.domain().into(value))
 
 /** The view of the number elements: every InputNumber's root and grab zones, and every dial, wherever they are on the page. */
 const marked = `[data-container="${NUMBER_CONTAINER}"][data-element], [data-container="${NUMBER_CONTAINER}"] [data-element]`
@@ -468,7 +456,7 @@ const hostLevel = (name: string): {readonly level: Level; readonly set: (on: boo
 /** What `startHosting` sets up once, on the first registration. */
 type Hosting = {
 	readonly hands: readonly {
-		readonly reach: (target: Entry['performer']) => unknown
+		readonly reach: (target: NumberTarget) => unknown
 		readonly leave: (name: string) => void
 	}[]
 	/** Takes an element out of the selection. */
@@ -496,8 +484,19 @@ const startHosting = (): Hosting => {
 	pickUp(machine, 'select', selecting(SELECTION, numberTarget), selectionGrip, from(machine, selectInputs), [selection])
 	machine.output(selection.states(), names => chosen.set(names))
 
-	const together = heldPerformer(machine, router, SELECTED_NUMBERS, endoType(scalarType), command =>
-		performOnSelected(together.holder(), command)
+	// The selected numbers' value is the pressed element's. A write moves every member by the change of
+	// that value since the press; when Scrub snaps, the pressed element's value is a multiple of its snap
+	// and the other members move by the same change, so their values are not snapped.
+	const {target: together} = heldNumber(
+		SELECTED_NUMBERS,
+		() => (group === null ? 0 : (numbers.get(group.representative)?.element.read() ?? group.base)),
+		value => {
+			if (group === null) return
+			for (const [member, moved] of movedTogether(group.starts, group.base, value)) {
+				const element = numbers.get(member)?.element
+				if (element !== undefined) store(element, moved)
+			}
+		}
 	)
 	const hands = [scrubHand, jumpHand, stepHand]
 	for (const hand of hands) hand.reach(together)
@@ -678,7 +677,6 @@ const startHosting = (): Hosting => {
 			? {
 					representative: id,
 					base: before,
-					moved: before,
 					starts: new Map(members.map(([member, each]) => [member, each.element.read()])),
 				}
 			: null
@@ -691,7 +689,7 @@ const startHosting = (): Hosting => {
 			const turn: DialHold = {mode}
 			// A press on the absolute area sets the angle: it is never a click.
 			const absolute = mode === 'absolute'
-			const current: Hold = {...pressing(id, name, modified, p, before), dial: turn, applied: absolute}
+			const current: Hold = {...pressing(id, name, modified, p), dial: turn, applied: absolute}
 			hold = current
 			dialPressed.set({id, mode, origin: p, pointer: p, start: before, turned: before})
 			const chart = turnChart(element.domain().chart.bounds)
@@ -703,15 +701,15 @@ const startHosting = (): Hosting => {
 			grab(current, element, chart, p, dial.snap(), geometry)
 			return
 		}
-		const current = pressing(id, name, modified, p, before)
+		const current = pressing(id, name, modified, p)
 		hold = current
 		const {chart} = element.domain()
 		jumpInputs.push({kind: 'press', to: name, chart, x, value: before, bar: element.jumps(), focused: element.focused()})
 		grab(current, element, chart, p, element.snap())
 	}
 
-	/** A press on a number element whose value is `value`, with nothing applied yet. */
-	const pressing = (id: string, name: string, modified: boolean, p: Pt, value: number): Hold => ({
+	/** A press on a number element, with nothing applied yet. */
+	const pressing = (id: string, name: string, modified: boolean, p: Pt): Hold => ({
 		id,
 		name,
 		modified,
@@ -719,7 +717,6 @@ const startHosting = (): Hosting => {
 		pointer: p,
 		applied: false,
 		locked: false,
-		reached: value,
 	})
 
 	/**
@@ -866,11 +863,15 @@ const startHosting = (): Hosting => {
  */
 export const registerNumber = (id: string, element: NumberElement): (() => void) => {
 	const name = numberTarget(id)
-	const performer = heldPerformer(machine, router, name, endoType(scalarType), performOn(id))
-	numbers.set(id, {element, performer})
+	const {target, unfollow} = heldNumber(
+		name,
+		() => element.read(),
+		value => store(element, value)
+	)
+	numbers.set(id, {element, target, unfollow})
 	hosting ??= startHosting()
 	const {hands, forget, letDialGo} = hosting
-	for (const hand of hands) hand.reach(performer)
+	for (const hand of hands) hand.reach(target)
 	return () => {
 		if (hold?.id === id) {
 			// A dial pressed when its element goes would otherwise keep the dial levels, and their rules, on.
@@ -878,7 +879,8 @@ export const registerNumber = (id: string, element: NumberElement): (() => void)
 			hold = null
 		}
 		for (const hand of hands) hand.leave(name)
-		performer.dispose()
+		unfollow()
+		target.dispose()
 		numbers.delete(id)
 		forget(id)
 	}
