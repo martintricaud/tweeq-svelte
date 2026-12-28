@@ -282,6 +282,12 @@ type Hold = {
 	pointer: Pt
 	applied: boolean
 	locked: boolean
+	/**
+	 * The value the last command led to, from the value at the press. It is not brought within the
+	 * element's domain, so on a wrapping angle it counts the turns, as `Group.moved` does; the turn the
+	 * overlay draws is the change of this value, not of the stored one.
+	 */
+	reached: number
 }
 
 let hold: Hold | null = null
@@ -333,12 +339,12 @@ const performOn =
 		if (entry === undefined) return
 		const {element, performer} = entry
 		const current = steering(performer.holder(), numberTarget(id))
-		const before = element.read()
-		const next = command(before)
+		const next = command(current?.reached ?? element.read())
 		element.write(element.domain().into(next))
 		if (current === null) return
 		current.applied = true
-		turnBy(current, next - before)
+		turnBy(current, next - current.reached)
+		current.reached = next
 	}
 
 /**
@@ -685,7 +691,7 @@ const startHosting = (): Hosting => {
 			const turn: DialHold = {mode}
 			// A press on the absolute area sets the angle: it is never a click.
 			const absolute = mode === 'absolute'
-			const current: Hold = {...pressing(id, name, modified, p), dial: turn, applied: absolute}
+			const current: Hold = {...pressing(id, name, modified, p, before), dial: turn, applied: absolute}
 			hold = current
 			dialPressed.set({id, mode, origin: p, pointer: p, start: before, turned: before})
 			const chart = turnChart(element.domain().chart.bounds)
@@ -697,15 +703,15 @@ const startHosting = (): Hosting => {
 			grab(current, element, chart, p, dial.snap(), geometry)
 			return
 		}
-		const current = pressing(id, name, modified, p)
+		const current = pressing(id, name, modified, p, before)
 		hold = current
 		const {chart} = element.domain()
 		jumpInputs.push({kind: 'press', to: name, chart, x, value: before, bar: element.jumps(), focused: element.focused()})
 		grab(current, element, chart, p, element.snap())
 	}
 
-	/** A press on a number element, with nothing applied yet. */
-	const pressing = (id: string, name: string, modified: boolean, p: Pt): Hold => ({
+	/** A press on a number element whose value is `value`, with nothing applied yet. */
+	const pressing = (id: string, name: string, modified: boolean, p: Pt, value: number): Hold => ({
 		id,
 		name,
 		modified,
@@ -713,6 +719,7 @@ const startHosting = (): Hosting => {
 		pointer: p,
 		applied: false,
 		locked: false,
+		reached: value,
 	})
 
 	/**
