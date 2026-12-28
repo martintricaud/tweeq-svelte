@@ -278,3 +278,14 @@ describe('scaleLines', () => {
 		expect(scaleLines(0.1, 0).map(line => Number(line.precision.toFixed(6)))).toEqual([1, 2, 0])
 	})
 })
+
+describe('the endo sets the value', () => {
+	it('gives the value reached whatever the target holds, so a target that rounds to its step is not moved by a lost change', () => {
+		let attrs = scrub.instrument.attrs
+		;[attrs] = scrub.instrument.transfer({kind: 'move', p: {x: 0, y: 0}}, attrs)
+		;[attrs] = scrub.instrument.transfer({kind: 'press', target: {chart: linearChart([0, 10], [0, 400]), value: 5}}, attrs)
+		const [, endo] = scrub.instrument.transfer({kind: 'move', p: {x: 3, y: 0}}, attrs)
+		expect(endo(5)).toBe(5.08)
+		expect(endo(5.5)).toBe(5.08)
+	})
+})

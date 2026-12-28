@@ -344,8 +344,8 @@ const performOn =
 /**
  * Gives the command of an instrument to the selected numbers. The command acts on the value of the
  * pressed element, and every member moves by the change it makes there, from its own value at the
- * press. For Scrub's endos, which add an amount, this is the same as applying the endo to each member;
- * for a constant endo, such as the abort's, it puts every member back where it was. When Scrub snaps,
+ * press. Scrub's endos set the pressed element's value, so the members follow the change of that
+ * value; the abort's endo puts it back at the press, and so every member. When Scrub snaps,
  * the pressed element's value is a multiple of its snap and the other members move by the same change,
  * so their values are not snapped.
  */
